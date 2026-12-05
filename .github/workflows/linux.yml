@@ -1,8 +1,8 @@
 name: Linux build
 
-# The native x86-64 Linux build (src/linux, docs/LINUX.md) on the distribution the releases are built on. Upstream's merges add Windows-only code and new
-# kit sources that src/linux/CMakeLists.txt has to name by hand: only this build shows it. SDL3 and FFmpeg come from the distribution's -dev packages
-# (their headers; the programs load the libraries at run time).
+# The native x86-64 Linux build (docs/LINUX.md "Building it"): the pinned Ubuntu 24.04 sysroot, SDL3 and FFmpeg (`tony setup linux`, re/config/linux.yml),
+# then `tony linux build` and the release package. Upstream's CI (native.yml, python.yml) does not build Linux; a change to shared code that the Linux
+# build does not take (a Win32 call outside `#ifdef _WIN32`, a source missing from the shared list) shows up here.
 
 on:
   push:
@@ -13,21 +13,31 @@ on:
 jobs:
   linux-build:
     runs-on: ubuntu-latest
-    container: ubuntu:26.04
     steps:
-      - name: Install build tools and headers
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git curl cmake ninja-build g++ zlib1g-dev \
-            libsdl3-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
       - uses: actions/checkout@v4
-      - name: Dear ImGui (pinned)
-        run: scripts/linux/fetch-imgui.sh
-      - name: Configure
-        run: cmake -S src/linux -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        run: cmake --build build/linux -j"$(nproc)"
-      - name: Install
-        run: |
-          cmake --install build/linux --prefix "$RUNNER_TEMP/thpsource2"
-          ls -l "$RUNNER_TEMP/thpsource2" "$RUNNER_TEMP/thpsource2/Build"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld cmake ninja-build make dpkg
+      - name: Install tony
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - name: Cache the sysroot, SDL3 and FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: |
+            .tools/linux
+            .tools/downloads
+            .tools/media
+          key: linux-${{ hashFiles('re/config/linux.yml', 're/config/linux_sysroot.lock.yml', 're/config/ffmpeg.yml', 're/config/imgui.yml') }}
+      - name: Provision (tony setup linux)
+        run: tony setup linux
+      - name: Build (tony linux build)
+        run: tony linux build
+      - name: Package (tony release package --arch linux64)
+        run: tony release package --arch linux64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thpsource2-linux-x86_64
+          path: build/release/thpsource2-linux-x86_64.tar.gz
+          if-no-files-found: error
