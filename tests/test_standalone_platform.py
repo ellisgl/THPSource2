@@ -57,6 +57,17 @@ def test_a_sound_bank_loads_and_a_sound_plays_with_the_volume_pan_and_frequency_
 
 
 @needs_wine
+def test_the_pan_follows_the_sides_levels_with_the_retail_fixes():
+    # retail's pan is the ratio times 10000: nearly equal sides put the sound in one ear, one silent side in the middle. OT_RETAIL_FIXES: the quieter side is 20 log10(ratio) dB down.
+    def pans(extra: dict[str, str]) -> list[str]:
+        hal, _ = _audio_run(f"{INIT},{LOAD}(0),poke:0x006a6964=0,{PLAY}(145,100,50),{PLAY}(145,90,100),{PLAY}(145,100,1)", extra)
+        return [line.split()[8] for line in hal if "voice_play" in line]
+
+    assert pans({}) == ["-5000", "9000", "-100"]
+    assert pans({"OT_RETAIL_FIXES": "1"}) == ["-602", "92", "-4000"]
+
+
+@needs_wine
 def test_a_looping_sound_is_flagged_paused_and_resume_stops_it_as_retail_does():
     # bank 4 is a level's: id 1 is rollwoodA (loops, scale 0.5, pitch 60), id 0 rollconcrete2 (loops, scale 0.2, pitch 100)
     hal, _ = _audio_run(f"{INIT},{LOAD}(4),poke:0x006a6964=0,{PLAY}(1,100,100),{PAUSE},{RESUME},{PLAY}(0,100,100),{PAUSE}")
@@ -90,6 +101,51 @@ def test_a_shared_looping_voice_keeps_playing_when_a_far_emitter_asks_for_silenc
     # OT_VEHICLE_SOUND_FIX: the nearest (loudest) emitter alone moves the voice; the far one's silence only mutes it until a tick nobody wanted it
     lines = _shared_voice_calls({"OT_VEHICLE_SOUND_FIX": "1"})
     assert [line.split()[2] for line in lines] == ["voice_play"]
+
+
+def _shared_one_shot_calls(extra: dict[str, str]) -> list[str]:
+    """Philadelphia's buses: one one-shot shared by two emitters, each tick the near one asks for its volume (which starts the sound again), then the far one for silence."""
+
+    setup = f"{INIT},{LOAD}(0),poke:0x006a6964=1,{PLAY}(144,100,100)"
+    _, returned = _audio_run(setup)
+    voice = f"0x{returned[-1]}"
+    hal, _ = _audio_run(f"{setup},{SET_VOLUME}({voice},100,100),{SET_VOLUME}({voice},0,0),{SET_VOLUME}({voice},100,100),{SET_VOLUME}({voice},0,0)", extra)
+    return [line.split()[2] for line in hal if "voice_play" in line or "voice_stop" in line]
+
+
+@needs_wine
+def test_retail_stops_a_shared_one_shot_when_a_far_emitter_asks_for_silence():
+    assert _shared_one_shot_calls({}) == ["voice_play", "voice_stop", "voice_play", "voice_stop"]
+
+
+@needs_wine
+def test_a_shared_one_shot_keeps_playing_beside_a_near_emitter():
+    # OT_VEHICLE_SOUND_FIX: the far bus's silence no longer cuts the near bus's sound, so it is not started from its first sample every tick
+    assert _shared_one_shot_calls({"OT_VEHICLE_SOUND_FIX": "1"}) == ["voice_play"]
+
+
+def _kept_one_shot_flags(calls: str, extra: dict[str, str]) -> list[str]:
+    """The HAL voice flags (1: loops) of each update a one-shot's volume calls make."""
+
+    setup = f"{INIT},{LOAD}(0),poke:0x006a6964=1,{PLAY}(144,100,100)"
+    _, returned = _audio_run(setup)
+    voice = f"0x{returned[-1]}"
+    hal, _ = _audio_run(f"{setup},{calls.replace('V', voice)}", extra)
+    return [line.split()[11] for line in hal if "voice_update" in line]
+
+
+@needs_wine
+def test_retail_plays_a_one_shot_the_emitter_keeps_starting_once():
+    # Philadelphia's bus: retail plays it to its end and starts it again at the next volume call
+    assert set(_kept_one_shot_flags(f"{SET_VOLUME}(V,100,100),{SET_VOLUME}(V,90,90)", {})) == {"0"}
+
+
+@needs_wine
+def test_a_one_shot_the_emitter_keeps_starting_loops_and_the_pause_lets_it_end():
+    # OT_VEHICLE_SOUND_FIX: the voice loops while the volume calls come (no gap, no restart from the first sample); the pause lets it play to its end, as retail's would
+    flags = _kept_one_shot_flags(f"{SET_VOLUME}(V,100,100),{SET_VOLUME}(V,90,90),{PAUSE}", {"OT_VEHICLE_SOUND_FIX": "1"})
+    assert flags[-2:] == ["1", "0"]
+    assert "1" in flags[:-1]
 
 
 @needs_wine
