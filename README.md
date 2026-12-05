@@ -152,7 +152,7 @@ layer in `src/platform` (the Win32 calls of the shared sources, `dlopen`, `mmap`
 says how it differs from the Windows build. Upstream's own build and tests, [docs/BUILDING.md](docs/BUILDING.md),
 [docs/DEVELOPING.md](docs/DEVELOPING.md) and [CONTRIBUTING.md](CONTRIBUTING.md), apply here too.
 
-Changes go to `linux-native` through pull requests (the `linux-build`, `ctest` and `pure-python` checks must pass). A fix to shared code also
+Changes go to `linux-native` through pull requests (the `linux-package`, `ctest` and `pure-python` checks must pass). A fix to shared code also
 goes upstream, as a pull request from a branch of upstream's `main`.
 
 ## Credits
