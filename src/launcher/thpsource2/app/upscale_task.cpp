@@ -392,8 +392,7 @@ bool run_upscale_task(const opentony::layout::Layout& where, const fs::path& gam
     };
     say("upscale: world " + options.model_world + ", 2d " + options.model_2d + ", scale " + std::to_string(options.scale) + " into " + utf8_of(where.upscaled()));
     const upscale::Report report = upscale::run(where.texture_dump(), table, where.upscaled(), options, upscaler_stamp_name(tool),
-                                                upscaler_model_runner(tool, where.upscaler() / "models", &progress.cancel, batch_progress), say, &progress.cancel,
-                                                [&progress](int done, int total) {
+                                                upscaler_model_runner(tool, where.upscaler() / "models", &progress.cancel, batch_progress), say, &progress.cancel, [&progress](int done, int total) {
                                                     progress.total = static_cast<std::uint64_t>(total);
                                                     progress.done = static_cast<std::uint64_t>(done);
                                                 });

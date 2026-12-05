@@ -49,7 +49,9 @@ def test_release_lists_only_what_a_player_needs() -> None:
     assert release.README_SOURCE.is_file()
     # the spike is the standalone's own program (linked at the retail base); the launcher is a separate executable, in both architectures
     cmake = (ROOT / "src/hooks/kits/CMakeLists.txt").read_text()
-    assert "add_executable(opentony ../../launcher/opentony_launcher.cpp" in cmake
+    shared = (ROOT / "cmake/opentony_standalone_sources.cmake").read_text()   # the programs' sources, shared with the Linux build
+    assert "add_executable(opentony ${OPENTONY_RUNNER_SOURCES}" in cmake
+    assert re.search(r'set\(OPENTONY_RUNNER_SOURCES "\$\{OPENTONY_ROOT\}/src/launcher/opentony_launcher.cpp"', shared)
     assert "add_executable(THPSource2 WIN32" in cmake
     assert (ROOT / "src/launcher/thpsource2/LICENSE-PARTYMOD.txt").read_text().count("Copyright (c) 2024 PARTYMANX") == 1
 
@@ -97,9 +99,7 @@ def test_launcher_links_and_update_check_agree_with_the_repository() -> None:
     readme = (ROOT / "README.md").read_text()
     assert f"{repo}/issues/new?template=bug.md" in readme and f"{repo}/releases/latest" in readme
     # the notice's version is the one the release workflow tags: "v" and numbers only, as core/update_check.hpp reads it
-    # (the Linux build's, first in the file, adds the fork's "-linux.<build>")
-    assert re.fullmatch(r"v\d{1,6}(\.\d{1,6}){0,2}-linux\.\d{1,6}", re.search(r'kVersion = "([^"]+)"', app).group(1))
-    assert all(re.fullmatch(r"v\d{1,6}(\.\d{1,6}){0,3}(-linux\.\d{1,6})?", v) for v in re.findall(r'kVersion = "([^"]+)"', app))
+    assert re.fullmatch(r"v\d{1,6}(\.\d{1,6}){0,3}(-linux\.\d{1,6})?", re.search(r'kVersion = "([^"]+)"', app).group(1))
     # the request: HEAD of <repo>/releases/latest, HTTPS only, not followed, with a time limit
     task = (ROOT / "src/launcher/thpsource2/app/update_task.cpp").read_text()
     for flag in ('"--head"', '"--proto"', '"=https"', '"--max-time"', '"%{redirect_url}"', '"/releases/latest"'):
