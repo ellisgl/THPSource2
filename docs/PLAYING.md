@@ -10,20 +10,15 @@ THPSource2 contains no game data. You need your own copy of the PC "Tony Hawk's 
 Both play the same game: the levels, music and movies on the two discs are the same files, and THPSource2 reads the original release's tables and text at the
 places the re-release keeps them.
 
-> **On Linux** (this fork's x86-64 Linux release): this guide is upstream's, written for Windows, and everything in it works the same on Linux with these
-> differences.
+> **On Linux** (this fork's x86-64 Linux release): this guide is upstream's, written for Windows. Everything in it works the same on Linux, with the
+> differences in the "On Linux" paragraph under [Start](#start) and these:
 >
-> - The programs have no `.exe`: run `./THPSource2` (and `./THPSource2 --play`), and `Build/opentony` without the launcher. `Build` holds
->   `opentony_standalone.so` and `opentony_spike_video.so`; SDL3 and FFmpeg are the system's (`libsdl3-0`, `libavcodec62`, `libavformat62`).
-> - Folders are written with `/`: `Data/Game`, `Logs/runs` and so on.
-> - **Updating:** the launcher tells you about a newer Linux release from [this fork](https://github.com/ellisgl/THPSource2/releases/latest), with
->   **Release page** and **Dismiss**, but cannot install it: download the `.tar.gz` and extract it over this folder (your `Config`, `Data`, `Saves`,
->   `Mods`, `Screenshots` and `Logs` are kept). The check uses the system's `curl`.
-> - **Reporting a problem:** the zip is made with `zip` or `bsdtar`, its folder opens in your file manager, and the form is
->   [this fork's](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md).
-> - The texture upscaler needs `curl`, `unzip` and a Vulkan driver. Debug mode's diagnostics and profiler are off on Linux.
+> - **Updates and problem reports** come from and go to [this fork](https://github.com/ellisgl/THPSource2/releases/latest): **Update now** installs the
+>   fork's `-linux` releases, and **Report on GitHub** opens [this fork's form](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md). The
+>   report's zip is made with `zip` or `bsdtar`, and its folder opens in your file manager.
 > - After a hang the run's folder has `hang.txt` in place of `hang.dmp`: every thread's state, and its stack when `gdb` (or elfutils'
 >   `eu-stack`) is installed. Paths in `build.txt` start with `~` for your home folder.
+> - The texture upscaler needs `curl`, `unzip` and a Vulkan driver. Debug mode's diagnostics and profiler are off on Linux.
 >
 > More in [LINUX.md](LINUX.md).
 
@@ -35,7 +30,7 @@ into `Data\Game` if needed, unpacks them once, and keeps your settings: window, 
 
 **On Linux** the programs have no `.exe` (`THPSource2`, `Build/opentony`), the folders below are written with `/`, and the libraries are `.so` files
 (`libSDL3.so.0`, `libavcodec.so.62` ...). It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40, SteamOS 3.6 or newer) and OpenGL 3.3. The
-launcher cannot update itself on Linux: the update notice opens the release page. The rest of this guide is the same.
+launcher updates itself as on Windows, with the system's `curl` and `tar`. The rest of this guide is the same.
 
 ## The folders
 
