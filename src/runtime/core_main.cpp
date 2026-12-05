@@ -1,6 +1,8 @@
 #include "core_views.hpp"
 #include "seam_addresses_generated.hpp"
 #include "frame_pacing.hpp"
+
+#include <cmath>
 #include "host_options.hpp"
 
 #include <bit>
@@ -109,8 +111,17 @@ void CoreKit::draw_dim_overlay() {
     }
     if (static_cast<std::int32_t>(global_word(m_, kFadeLevel)) < 0x28) {
         // F1.5E: a step per drawn frame; at a one-tick scene half of it, at half a tick (F2A) a quarter (the fade is 10 frames of 30 Hz; the frame clock is stopped while paused, so the
-        // scene period gives the length)
-        set_global_word(m_, kFadeLevel, global_word(m_, kFadeLevel) + (framepacing::pacing().count_30hz ? static_cast<Word>(2.0 * framepacing::pacing().period_ticks + 0.5) : 4u));
+        // scene period gives the length). F2E: 2 x the period a frame is a whole number only at 60 and 120; the remainder is carried (host-side), so 144, 165 and 240 fade in
+        // the same time (rounding it gave 1 a frame: a fifth too fast at 144, twice as fast at 240).
+        Word step = 4u;
+        if (framepacing::pacing().count_30hz) {
+            static double carry = 0.0;
+            carry += 2.0 * framepacing::pacing().period_ticks;
+            const double whole = std::floor(carry + 1e-9);
+            carry -= whole;
+            step = static_cast<Word>(whole);
+        }
+        set_global_word(m_, kFadeLevel, global_word(m_, kFadeLevel) + step);
     }
     const Word cursor = global_word(m_, kArenaCursor);
     const Word second = cursor + 0x1c;
@@ -956,7 +967,14 @@ void CoreKit::create_skater_objects() {
         skater_at(m_, global_word(m_, kPlayer0)).set_peer_skater(GuestPtr<RuntimeGameplaySkater>{second});
     }
     if (global_word(m_, globals::kNumberOfPlayers) == 1) {
-        if ((engine_value(0x00419420) & 0xff) != 0 || global_word(m_, kCurrentLevel) == 8) {
+        // (host_options.hpp plain_intro: a Quick Start that is not a competition plays the opening shot of every level that has one)
+        // (the record is read only then: retail's own path reads none of it)
+        const auto shot = [&] {
+            const Word record = 0x0053c240 + global_word(m_, kCurrentLevel) * 0x1ac;
+            return word_at(m_, record + 0x54) != 0 || word_at(m_, record + 0x58) != 0 || word_at(m_, record + 0x5c) != 0 || half_at(m_, record + 0x60) != 0 ||
+                   half_at(m_, record + 0x62) != 0 || half_at(m_, record + 0x64) != 0;
+        };
+        if ((engine_value(0x00419420) & 0xff) != 0 || global_word(m_, kCurrentLevel) == 8 || (host_options().plain_intro && shot())) {
             if (global_half(m_, kReplayPlayers) == 0 && global_word(m_, kReplayCursor) == 0) {
                 engine(0x00410bb0, {skater_at(m_, global_word(m_, kPlayer0)).camera().address});
             }

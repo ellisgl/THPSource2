@@ -200,10 +200,10 @@ std::string split_device_clash(const Settings& s) {
     return "";
 }
 
-const std::array<const char*, 13> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street", "Philadelphia",
-                                                 "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skate Park", "Warehouse"};
+const std::array<const char*, 13> kLevelNames = {"The Hangar", "School II", "Marseille", "NY City", "Venice Beach", "Skatestreet", "Philadelphia",
+                                                 "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Vans Skatepark", "Warehouse"};
 const std::array<const char*, 6> kTimeOfDayNames = {"Default (off)", "Morning", "Midday", "Sunset", "Night", "Day to Night Transition"};
-const std::array<const char*, 5> kWeatherNames = {"Default (off)", "Overcast", "Rainy", "Snowy", "Sunny"};
+const std::array<const char*, 5> kWeatherNames = {"Default (off)", "Overcast", "Rainy", "Snowy", "Clear"};
 void shuffle_quick_start(Settings& s, std::uint32_t random) {
     // a small mixer of its own (splitmix32): every pick its own draw from the one number
     const auto draw = [&random](int count) {
@@ -228,7 +228,7 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
         int skaters[kSkaterNames.size()];
         int count = 0;
         for (int k = 0; k < static_cast<int>(kSkaterNames.size()); ++k) {
-            if (!skater_is_custom(k)) {
+            if (quick_skater_offered(k)) {
                 skaters[count++] = k;
             }
         }
@@ -262,19 +262,20 @@ void shuffle_split_screen(Settings& s, std::uint32_t random) {
 }
 
 float time_of_day_hour(int time_of_day) {
-    static constexpr float kHours[6] = {-1.0f, 7.0f, 12.5f, 18.5f, 23.5f, 7.0f};   // between the stops of runtime/atmosphere.cpp; Day to Night starts at Morning
+    static constexpr float kHours[6] = {-1.0f, 6.0f, 12.5f, 19.5f, 23.5f, 6.0f};   // between the stops of runtime/atmosphere.cpp (Morning and Sunset as set with the hour keys, 2026-12-05); Day to Night starts at Morning
     return time_of_day >= 0 && time_of_day < 6 ? kHours[time_of_day] : -1.0f;
 }
 const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston", "Bucky Lasek",
                                                   "Rodney Mullen", "Chad Muska", "Andrew Reynolds", "Geoff Rowley", "Elissa Steamer", "Jamie Thomas",
-                                                  "Custom Skater 1", "Custom Skater 2", "Custom Skater 3", "Custom Skater 4", "Officer Dick", "Private Carrera",
+                                                  "Custom Skater A", "Custom Skater B", "Custom Skater C", "Custom Skater D", "Officer Dick", "Private Carrera",
                                                   "Spider-Man"};
 
 bool skater_is_custom(int skater) { return skater >= 13 && skater <= 16; }
+bool quick_skater_offered(int skater) { return skater >= 0 && skater < static_cast<int>(kSkaterNames.size()) && skater != 16; }
 
 bool speed_run_level(int level) { return level == 0 || level == 1 || level == 3 || level == 4 || level == 6; }
 
-int skater_style_count(int skater) { return skater == 0 ? 3 : skater == 19 ? 4 : 2; }
+int skater_style_count(int skater) { return skater == 0 ? 3 : skater == 19 ? 4 : skater_is_custom(skater) ? 1 : 2; }   // a created skater has one look, its own
 
 int fog_option_index(int distance) {
     for (std::size_t k = 0; k + 1 < kFogOptions.size(); ++k) {
@@ -342,7 +343,6 @@ const std::array<const char*, kPresetCount> kPresetNames = {"Enhanced", "Origina
 
 void copy_preset_options(const Settings& from, Settings& to) {
     to.aspect = from.aspect;
-    to.fov_adjust = from.fov_adjust;
     to.hud_anchor = from.hud_anchor;
     to.hud_size = from.hud_size;
     to.grind_meter = from.grind_meter;
@@ -375,7 +375,7 @@ void copy_preset_options(const Settings& from, Settings& to) {
 namespace {
 // the preset options as compared: the fog by the option it shows (a distance beyond the last is Off), every other value as it is
 auto preset_options(const Settings& s) {
-    return std::make_tuple(s.aspect, s.fov_adjust, s.hud_anchor, s.hud_size, s.grind_meter, s.music_now_playing, s.frame_rate, s.internal_resolution, s.msaa,
+    return std::make_tuple(s.aspect, s.hud_anchor, s.hud_size, s.grind_meter, s.music_now_playing, s.frame_rate, s.internal_resolution, s.msaa,
                            s.smooth_cutouts, s.supersample, s.texture_filter, s.anisotropy, s.sharp_hud, s.scaling, s.crt_curve, s.psx_colour, s.use_psx_textures,
                            fog_option_index(s.fog_distance), s.detail_distance, s.psx_dither, s.ambient_occlusion, s.true_colour, s.upscaled_textures, s.camera_stick,
                            s.autokick, s.vibration, s.default_camera, s.play_movies);
@@ -387,7 +387,7 @@ struct PresetKey {
     const char* key;
 };
 constexpr PresetKey kPresetKeys[] = {
-    {kWindow, "FrameRate"},          {kWindow, "Aspect"},           {kWindow, "HudAnchor"},          {kWindow, "HudSize"},         {kWindow, "FovAdjust"},
+    {kWindow, "FrameRate"},          {kWindow, "Aspect"},           {kWindow, "HudAnchor"},          {kWindow, "HudSize"},
     {kGraphics, "PSXColor"},         {kGraphics, "MSAA"},           {kGraphics, "SmoothCutouts"},    {kGraphics, "Supersample"},   {kGraphics, "Scaling"},         {kGraphics, "CrtCurve"},
     {kGraphics, "UsePSXTextures"},   {kGraphics, "FogDistance"},    {kGraphics, "DetailDistance"},   {kGraphics, "TextureFilter"}, {kGraphics, "Anisotropy"},
     {kGraphics, "SharpHud"},         {kGraphics, "UpscaledTextures"}, {kGraphics, "TrueColour"},     {kGraphics, "PSXDither"},     {kGraphics, "AmbientOcclusion"},
@@ -400,10 +400,9 @@ bool same_preset_options(const Settings& a, const Settings& b) { return preset_o
 
 void apply_preset(Settings& s, int preset, bool upscaled_available) {
     const bool enhanced = preset == 0, psx = preset == 2;
-    // Display: Enhanced the window's own shape, the wide view and the HUD at the edges, 60 fps (every display holds it) and the song title; the originals 4:3, the
-    // 4:3 view and HUD at the game's own size and 30 fps; none of them shows the balance meter (a player can tick it)
+    // Display: Enhanced the window's own shape and the HUD at the edges, 60 fps (every display holds it) and the song title; the originals 4:3, the
+    // HUD at the game's own size and 30 fps; none of them shows the balance meter (a player can tick it)
     s.aspect = enhanced ? 0 : 1;
-    s.fov_adjust = enhanced;
     s.hud_anchor = enhanced;
     s.hud_size = enhanced ? 0 : 100;
     s.grind_meter = false;
@@ -505,7 +504,7 @@ Settings read_settings(const IniFile& ini) {
         s.vsync = -1;
     }
     s.frame_rate = ini.get_int(kWindow, "FrameRate", d.frame_rate);
-    if (s.frame_rate != 60 && s.frame_rate != 120) {
+    if (!supported_frame_rate(s.frame_rate)) {
         s.frame_rate = 30;   // anything else is 30
     }
     // A file from before these options did anything holds their placeholder defaults, not choices: it gets the new defaults for the three that changed
@@ -516,7 +515,7 @@ Settings read_settings(const IniFile& ini) {
     s.hud_size = ini.get_int(kWindow, "HudSize", d.hud_size);
     s.hud_size = s.hud_size == 0 ? 0 : std::clamp(s.hud_size, kHudSizeMin, kHudSizeMax);
     s.hud_margin = std::clamp(ini.get_int(kWindow, "HudMargin", d.hud_margin), 0, kHudMarginMax);
-    s.fov_adjust = ini.get_bool(kWindow, "FovAdjust", d.fov_adjust);
+    s.fov_fixed = ini.get_bool(kWindow, "FovFixed", d.fov_fixed);
     s.psx_colour = ini.get_bool(kGraphics, "PSXColor", d.psx_colour);
     s.msaa = ini.get_int(kGraphics, "MSAA", d.msaa);
     if (s.msaa != 0 && s.msaa != 2 && s.msaa != 4 && s.msaa != 8) {
@@ -582,7 +581,7 @@ Settings read_settings(const IniFile& ini) {
     s.quick_mode = std::clamp(ini.get_int(kGame, "QuickMode", d.quick_mode), 0, 3);
     s.quick_level = std::clamp(ini.get_int(kGame, "QuickLevel", d.quick_level), 0, static_cast<int>(kLevelNames.size()) - 1);
     s.quick_skater = std::clamp(ini.get_int(kGame, "QuickSkater", d.quick_skater), 0, static_cast<int>(kSkaterNames.size()) - 1);   // an old -1 (the game's choice) becomes Tony
-    if (skater_is_custom(s.quick_skater)) {
+    if (!quick_skater_offered(s.quick_skater)) {
         s.quick_skater = 0;
     }
     s.quick_look = std::clamp(ini.get_int(kGame, "QuickLook", d.quick_look), 0, skater_style_count(s.quick_skater) - 1);
@@ -700,7 +699,7 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kWindow, "HudAnchor", s.hud_anchor);
     ini.set_int(kWindow, "HudSize", s.hud_size);
     ini.set_int(kWindow, "HudMargin", s.hud_margin);
-    ini.set_bool(kWindow, "FovAdjust", s.fov_adjust);
+    ini.set_bool(kWindow, "FovFixed", s.fov_fixed);
     ini.set_bool(kGraphics, "PSXColor", s.psx_colour);
     ini.set_int(kGraphics, "MSAA", s.msaa);
     ini.set_bool(kGraphics, "SmoothCutouts", s.smooth_cutouts);
@@ -819,7 +818,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_WINDOW_MODE", mode == WindowMode::Fullscreen ? "fullscreen" : mode == WindowMode::Borderless ? "borderless" : "windowed");
     env.emplace_back("OT_WINDOW_SIZE", s.resolution_x != 0 ? std::to_string(s.resolution_x) + "x" + std::to_string(s.resolution_y) : "");
     env.emplace_back("OT_VSYNC", s.vsync < 0 ? "" : std::to_string(s.vsync));
-    env.emplace_back("OT_FRAME_RATE", s.frame_rate == 60 ? "60" : s.frame_rate == 120 ? "120" : "");
+    env.emplace_back("OT_FRAME_RATE", s.frame_rate != 30 && supported_frame_rate(s.frame_rate) ? std::to_string(s.frame_rate) : "");
     env.emplace_back("OT_WINDOW_TITLE", "THPSource2");
     env.emplace_back("OT_PAD_STICK", s.movement_stick == MovementStick::Right ? "right" : s.movement_stick == MovementStick::None ? "none" : "left");
     // the free look (standalone_freelook.cpp): the stick that does not move the skater; empty variables are unset
@@ -834,7 +833,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_HUD_ANCHOR", s.hud_anchor ? "1" : "0");
     env.emplace_back("OT_HUD_SCALE", std::to_string(s.hud_size == 0 ? auto_hud_size(s.resolution_y > 0 ? s.resolution_y : display_height) : std::clamp(s.hud_size, kHudSizeMin, kHudSizeMax)));
     env.emplace_back("OT_HUD_MARGIN", std::to_string(std::clamp(s.hud_margin, 0, kHudMarginMax)));
-    env.emplace_back("OT_FOV", s.fov_adjust ? "adjust" : "fixed");
+    env.emplace_back("OT_FOV", s.fov_fixed ? "fixed" : "adjust");
     env.emplace_back("OT_PSX_TEXTURES", s.use_psx_textures ? "1" : "0");
     env.emplace_back("OT_PSX_COLOR", s.psx_colour ? "1" : "0");
     env.emplace_back("OT_FOG_DISTANCE", s.fog_distance >= kFogOffDistance ? "off" : std::to_string(s.fog_distance));
@@ -969,6 +968,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     // the quick start's trick set (trick_sets.hpp): the binding block every skater's career record gets before the level builds its trick table
     env.emplace_back("OT_QUICK_TRICKS", (s.quick_start || split) && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
     env.emplace_back("OT_SPEED_RUN_CASH", s.quick_start && s.quick_mode == 2 && s.speed_run_cash ? "1" : "");
+    env.emplace_back("OT_QUICK_WAIT", s.quick_start && (s.quick_mode == 1 || s.quick_mode == 3) ? "1" : "");   // the rules screen waits for the player's PLAY (no Back)
     env.emplace_back("OT_FPS", s.show_fps ? "1" : "");
     env.emplace_back("OT_HIDE_HUD", s.hide_hud ? "1" : "");
     env.emplace_back("OT_GRIND_METER", s.grind_meter ? "1" : "");

@@ -49,15 +49,32 @@ inline constexpr int kCustomParkLevel = 13;
 
 // The level and skater names the file carries, so it reads on its own. The launcher's own lists (core/settings.cpp kLevelNames, kSkaterNames: a test keeps
 // them equal) plus "Custom park" for table 13.
-inline constexpr std::array<const char*, kLevelCount> kLevelNames = {"Hangar", "School II", "Marseille", "New York City", "Venice Beach", "Skate Street",
+inline constexpr std::array<const char*, kLevelCount> kLevelNames = {"The Hangar", "School II", "Marseille", "NY City", "Venice Beach", "Skatestreet",
                                                                      "Philadelphia", "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam",
-                                                                     "Skate Park", "Warehouse", "Custom park"};
+                                                                     "Vans Skatepark", "Warehouse", "Custom park"};
 inline constexpr std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston",
                                                              "Bucky Lasek", "Rodney Mullen", "Chad Muska", "Andrew Reynolds", "Geoff Rowley", "Elissa Steamer",
-                                                             "Jamie Thomas", "Custom Skater 1", "Custom Skater 2", "Custom Skater 3", "Custom Skater 4",
+                                                             "Jamie Thomas", "Custom Skater A", "Custom Skater B", "Custom Skater C", "Custom Skater D",
                                                              "Officer Dick", "Private Carrera", "Spider-Man"};
 
 inline const char* level_name(int level) { return level >= 0 && level < kLevelCount ? kLevelNames[static_cast<std::size_t>(level)] : "Unknown level"; }
+// a name a file carries, under the launcher's current name: files written before Skate Street and Skate Park were renamed Skatestreet and Vans Skatepark, and
+// before Hangar and New York City took the game's own The Hangar and NY City (2026-12-05)
+inline std::string current_level_name(std::string_view stored) {
+    if (stored == "Hangar") return "The Hangar";
+    if (stored == "New York City") return "NY City";
+    if (stored == "Skate Street") return "Skatestreet";
+    if (stored == "Skate Park") return "Vans Skatepark";
+    return std::string(stored);
+}
+// a skater's name a file carries, under the launcher's current name: files written before the created skaters were named A, B, C (and D) as the game's create screens
+// letter them
+inline std::string current_skater_name(std::string_view stored) {
+    if (stored.size() == 15 && stored.substr(0, 14) == "Custom Skater " && stored[14] >= '1' && stored[14] <= '4') {
+        return std::string("Custom Skater ") + static_cast<char>('A' + (stored[14] - '1'));
+    }
+    return std::string(stored);
+}
 inline const char* skater_name(int skater) {
     return skater >= 0 && skater < static_cast<int>(kSkaterNames.size()) ? kSkaterNames[static_cast<std::size_t>(skater)] : "Unknown skater";
 }
@@ -283,10 +300,10 @@ inline std::optional<Record> parse_line(std::string_view line, const Columns& co
     r.level = static_cast<int>(*level);
     r.score = *score;
     r.date = std::string(field(0).value_or(""));
-    r.level_name = field(3) && !field(3)->empty() ? std::string(*field(3)) : level_name(r.level);
+    r.level_name = field(3) && !field(3)->empty() ? current_level_name(*field(3)) : level_name(r.level);
     const auto skater = field(4) ? detail::number(*field(4)) : std::nullopt;
     r.skater = skater && *skater >= 0 && *skater < 1000 ? static_cast<int>(*skater) : -1;
-    r.skater_name = field(5) && !field(5)->empty() ? std::string(*field(5)) : skater_name(r.skater);
+    r.skater_name = field(5) && !field(5)->empty() ? current_skater_name(*field(5)) : skater_name(r.skater);
     r.initials = std::string(field(6).value_or(""));
     return r;
 }
@@ -436,6 +453,21 @@ inline std::vector<Record> best(const std::vector<Record>& records, int level, B
     std::vector<Record> out;
     for (const Record& r : records) {
         if (r.level == level && on_board(r, board)) {
+            out.push_back(r);
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [board](const Record& a, const Record& b) { return better_on(board, a, b); });
+    if (out.size() > count) {
+        out.resize(count);
+    }
+    return out;
+}
+
+// The best `count` runs on a board whatever their level, best first: the All view of the boards whose values compare across levels (Scores, Combos)
+inline std::vector<Record> best_overall(const std::vector<Record>& records, Board board, std::size_t count) {
+    std::vector<Record> out;
+    for (const Record& r : records) {
+        if (on_board(r, board)) {
             out.push_back(r);
         }
     }

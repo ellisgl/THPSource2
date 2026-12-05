@@ -111,8 +111,21 @@ void test_settings() {
         bool found = false;
         for (const auto& kv : env120) { found = found || (kv.first == "OT_FRAME_RATE" && kv.second == "120"); }
         CHECK(found);
-        ini120.set_int("Window", "FrameRate", 144);
+        ini120.set_int("Window", "FrameRate", 100);
         CHECK(read_settings(ini120).frame_rate == 30);
+    }
+    {   // F2E: 144, 165 and 240 round-trip and reach the game as themselves
+        for (const int rate : {144, 165, 240}) {
+            Settings sr = s;
+            sr.frame_rate = rate;
+            IniFile ini;
+            write_settings(ini, sr);
+            CHECK(read_settings(ini).frame_rate == rate);
+            bool found = false;
+            for (const auto& kv : launch_environment(sr, "")) { found = found || (kv.first == "OT_FRAME_RATE" && kv.second == std::to_string(rate)); }
+            CHECK(found);
+        }
+        CHECK(supported_frame_rate(30) && supported_frame_rate(240) && !supported_frame_rate(100) && !supported_frame_rate(0));
     }
     // the judder warning: vertical sync on or the driver's default, a refresh that is not a whole multiple of the rate; 119.88 counts as 120; off or unknown never warns
     CHECK(frame_rate_judders(120, 1, 144.0f) && frame_rate_judders(120, -1, 144.0f) && frame_rate_judders(60, 1, 144.0f) && frame_rate_judders(120, 1, 60.0f));
@@ -157,7 +170,7 @@ void test_settings() {
 
     // the enhanced defaults of a new file, and what each reaches the game as
     const Settings enhanced = default_settings();
-    CHECK(enhanced.aspect == 0 && enhanced.fov_adjust && !enhanced.use_psx_textures && enhanced.psx_colour && enhanced.fog_distance == kFogOffDistance && enhanced.texture_filter == 1 &&
+    CHECK(enhanced.aspect == 0 && !enhanced.fov_fixed && !enhanced.use_psx_textures && enhanced.psx_colour && enhanced.fog_distance == kFogOffDistance && enhanced.texture_filter == 1 &&
           enhanced.internal_resolution == 2 && enhanced.msaa == 4 && enhanced.supersample == 200 && preset_of(enhanced) == 0 && enhanced.scaling == 0 && enhanced.autokick == 1 && enhanced.vibration == 1 && !enhanced.quick_start &&
           enhanced.music_now_playing && !enhanced.grind_meter && enhanced.frame_rate == 60 && enhanced.vsync == 0);
     Settings game = enhanced;
@@ -220,7 +233,7 @@ void test_settings() {
         const auto plain = launch_environment(enhanced, "");
         for (const auto& [key, text] : plain) {
             if (key == "OT_QUICK_START" || key == "OT_QUICK_MODE" || key == "OT_QUICK_LOOK" || key == "OT_UNLOCK" || key == "OT_FPS" || key == "OT_CAMERA" || key == "OT_HIDE_HUD" || key == "OT_GRIND_METER" ||
-                key == "OT_SPEED_RUN_CASH") {
+                key == "OT_SPEED_RUN_CASH" || key == "OT_QUICK_WAIT") {
                 CHECK(text.empty());   // off: unset, so nothing of an earlier run leaks
             }
         }
@@ -240,22 +253,24 @@ void test_settings() {
         quick.quick_level = 0;
         quick.speed_run_cash = true;
         quick.quick_mode = 0;
-        CHECK(env_of(quick, "OT_QUICK_MODE").empty() && env_of(quick, "OT_SPEED_RUN_CASH").empty());
+        CHECK(env_of(quick, "OT_QUICK_MODE").empty() && env_of(quick, "OT_SPEED_RUN_CASH").empty() && env_of(quick, "OT_QUICK_WAIT").empty());
+        quick.quick_mode = 1;   // a single session's rules screen waits for PLAY, as a competition's does
+        CHECK(env_of(quick, "OT_QUICK_MODE") == "single" && env_of(quick, "OT_QUICK_WAIT") == "1");
         quick.quick_mode = 2;
-        CHECK(env_of(quick, "OT_QUICK_MODE") == "speedrun" && env_of(quick, "OT_SPEED_RUN_CASH") == "1");
+        CHECK(env_of(quick, "OT_QUICK_MODE") == "speedrun" && env_of(quick, "OT_SPEED_RUN_CASH") == "1" && env_of(quick, "OT_QUICK_WAIT").empty());
         quick.speed_run_cash = false;
         CHECK(env_of(quick, "OT_SPEED_RUN_CASH").empty());
         quick.quick_mode = 3;
         quick.speed_run_cash = true;
-        CHECK(env_of(quick, "OT_QUICK_MODE") == "competition" && env_of(quick, "OT_SPEED_RUN_CASH").empty());
+        CHECK(env_of(quick, "OT_QUICK_MODE") == "competition" && env_of(quick, "OT_SPEED_RUN_CASH").empty() && env_of(quick, "OT_QUICK_WAIT") == "1");
         // the Experimental dropdowns: nothing for the level's own time and a clear sky, and nothing at all outside a quick start
         CHECK(env_of(quick, "OT_ATMOSPHERE").empty());
         quick.time_of_day = 4;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=23.5,weather=clear");
         quick.time_of_day = 3;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=18.5,weather=clear");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=19.5,weather=clear");
         quick.time_of_day = 1;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=6.0,weather=clear");
         quick.time_of_day = 0;
         quick.weather = 2;
         CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=own,weather=rain,intensity=0.5,wind=0.0,wet=1.0");
@@ -304,14 +319,14 @@ void test_settings() {
         quick.weather = 0;
         CHECK(time_of_day_hour(0) < 0.0f && time_of_day_hour(2) == 12.5f && time_of_day_hour(99) < 0.0f);
         // Day to Night: Morning's hour, the passing and the day length in seconds (a countdown's own length wins in the game)
-        CHECK(time_of_day_hour(kDayToNight) == 7.0f && std::string(kTimeOfDayNames[kDayToNight]) == "Day to Night Transition");
+        CHECK(time_of_day_hour(kDayToNight) == 6.0f && std::string(kTimeOfDayNames[kDayToNight]) == "Day to Night Transition");
         quick.time_of_day = kDayToNight;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=600");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=6.0,weather=clear,pass=day,day=600");
         quick.day_length = 25;
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=1500");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=6.0,weather=clear,pass=day,day=1500");
         const int mode_was = quick.quick_mode;
         quick.quick_mode = 2;   // a Goals Speed Run's day is two minutes whatever the day length
-        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=7.0,weather=clear,pass=day,day=120");
+        CHECK(env_of(quick, "OT_ATMOSPHERE") == "hour=6.0,weather=clear,pass=day,day=120");
         quick.quick_mode = mode_was;
         quick.time_of_day = 0;
         quick.day_length = 10;
@@ -353,6 +368,13 @@ void test_settings() {
         const Settings hud_back = read_settings(hud_file);
         CHECK(!hud_back.hud_anchor && hud_back.hud_size == kHudSizeMax && hud_back.hud_margin == kHudMarginMax);
         CHECK(read_settings(IniFile::parse("[Window]\nHudSize=10\n")).hud_size == kHudSizeMin && read_settings(IniFile::parse("[Window]\n")).hud_anchor);   // an old file: the defaults
+        // the field of view: Hor+ unless FovFixed is set by hand; the older FovAdjust (an Original preset saved it off) is not read
+        CHECK(hud_value(sized, "OT_FOV", 0) == "adjust");
+        sized.fov_fixed = true;
+        CHECK(hud_value(sized, "OT_FOV", 0) == "fixed");
+        IniFile fov_file;
+        write_settings(fov_file, sized);
+        CHECK(read_settings(fov_file).fov_fixed && !read_settings(IniFile::parse("[Window]\nFovAdjust=0\n")).fov_fixed);
     }
     // the options survive a save and a load; a file from before they did anything gets the new defaults for the three that changed meaning
     IniFile saved;
@@ -368,7 +390,12 @@ void test_settings() {
           reloaded.quick_mode == 1 && reloaded.quick_look == 3);
     CHECK(reloaded.time_of_day == 3 && reloaded.weather == 2 && reloaded.weather_intensity == 8 && reloaded.weather_wind == -4 && reloaded.wet_ground == 7 && reloaded.snow_cover == 2 && reloaded.day_length == 17 && default_settings().day_length == 10 && default_settings().time_of_day == 0 && default_settings().weather == 0);
     CHECK(read_settings(IniFile::parse("[Atmosphere]\nTimeOfDay=99\nWeather=-4\n")).time_of_day == 5 && read_settings(IniFile::parse("[Atmosphere]\nWeather=-4\n")).weather == 0);
-    // the Shuffle boxes: stored, off by default; each pick is in range, never a custom skater or Default, and every choice turns up; the boxes that are off keep the choice
+    // the created skaters A..C are Quick Start choices that keep (2026-12-05); the fourth (16) is never offered and becomes Tony; one look each; files written with the
+    // old names read them as the new
+    CHECK(read_settings(IniFile::parse("[Game]\nQuickSkater=14\n")).quick_skater == 14 && read_settings(IniFile::parse("[Game]\nQuickSkater=16\n")).quick_skater == 0);
+    CHECK(skater_style_count(13) == 1 && std::string(kSkaterNames[13]) == "Custom Skater A" && std::string(kSkaterNames[15]) == "Custom Skater C");
+    CHECK(opentony::scores::current_skater_name("Custom Skater 2") == "Custom Skater B" && opentony::scores::current_skater_name("Tony Hawk") == "Tony Hawk");
+    // the Shuffle boxes: stored, off by default; each pick is in range, never the fourth created skater or Default, and every choice turns up; the boxes that are off keep the choice
     {
         Settings boxes = default_settings();
         CHECK(!boxes.shuffle_level && !boxes.shuffle_skater && !boxes.shuffle_time_of_day && !boxes.shuffle_weather && !boxes.weather_advanced);
@@ -385,7 +412,7 @@ void test_settings() {
         for (std::uint32_t k = 0; k < 2000; ++k) {
             Settings pick = boxes;
             shuffle_quick_start(pick, k * 2654435761u);
-            picks_ok = picks_ok && !skater_is_custom(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
+            picks_ok = picks_ok && quick_skater_offered(pick.quick_skater) && pick.quick_look >= 0 && pick.quick_look < skater_style_count(pick.quick_skater) &&
                        pick.time_of_day >= 0 && pick.time_of_day <= kDayToNight && pick.weather >= 1 && pick.weather < static_cast<int>(kWeatherNames.size()) && pick.quick_level >= 0 && pick.quick_level <= 12;
             seen_skater[pick.quick_skater] = seen_hour[pick.time_of_day] = seen_weather[pick.weather] = seen_level[pick.quick_level] = true;
         }
@@ -410,7 +437,7 @@ void test_settings() {
         }
         CHECK(speed_ok);
         for (int k = 0; k < static_cast<int>(kSkaterNames.size()); ++k) {
-            CHECK(seen_skater[k] != skater_is_custom(k));
+            CHECK(seen_skater[k] == quick_skater_offered(k));   // the created skaters A..C too, never the fourth (16)
         }
         Settings kept = default_settings();
         kept.quick_level = 4;
@@ -1287,7 +1314,7 @@ void test_stats(const fs::path& scratch) {
     CHECK(f.visits.size() == 2 && f.bad_lines == 7 && f.unknown_lines == 2);
     CHECK(f.visits[0].id == 1 && f.visits[0].counter("tricks") == 3 && f.visits[0].counter("more") == 1 && f.visits[0].counters.size() == 2 && f.visits[0].millis == 60000);
     CHECK(f.visits[0].tricks.size() == 1 && f.visits[0].records.size() == 1 && f.visits[0].records[0].value == 300);
-    CHECK(f.visits[1].level_name == "Hangar" && f.visits[1].skater_name == "Unknown skater" && f.visits[1].millis == 1500);   // empty names come from the lists
+    CHECK(f.visits[1].level_name == "The Hangar" && f.visits[1].skater_name == "Unknown skater" && f.visits[1].millis == 1500);   // empty names come from the lists
     CHECK(st::parse_text("").visits.empty() && st::parse_text("garbage without tabs\n").bad_lines == 0 && st::parse_text("garbage without tabs\n").unknown_lines == 1);
     // seconds: whole and decimals; a value this writer never makes is refused
     CHECK(st::format_visit_line(make(1, "d", "free", 0, 0, 5)).find("\t0.005") != std::string::npos && st::format_visit_line(make(1, "d", "free", 0, 0, 3600000)).find("\t3600.000") != std::string::npos);
@@ -1414,7 +1441,7 @@ void test_stats(const fs::path& scratch) {
             }
             return std::string("<absent>");
         };
-        CHECK(row("Trick lines landed") == "8" && row("Lines bailed") == "20 %" && row("Gaps landed") == "4" && row("Unique gaps") == "3");
+        CHECK(row("Trick lines landed") == "8" && row("Lines bailed") == "20 %" && row("Gaps landed") == "4" && row("Unique gaps") == "<absent>");
         CHECK(st::gaps_found({}).empty() && row("Bails") == "52");
         st::Visit marked = g2;   // a gap landed with a cheat on is not found
         marked.cheat = true;
@@ -1426,10 +1453,12 @@ void test_stats(const fs::path& scratch) {
         g4.tricks = {{"[TABLE TRANSFER]", 3, 0}};
         const std::vector<st::Row> rows4 = st::lifetime_rows({g1, g2, g3, g4});
         CHECK(std::any_of(rows4.begin(), rows4.end(), [](const st::Row& r) { return r.label == "Gaps landed" && r.value == "7"; }));   // 3 + 1 + the 3 of the trick line
+        // the most gaps in one timed run: Free Skate and cheats left out
+        CHECK(!st::most_gaps_in_run(std::vector<st::Visit>{}) && !st::most_gaps_in_run(std::vector<st::Visit>{g4, marked}));
     }
     {
         const std::vector<st::Row> rows = st::lifetime_rows(all);
-        // every tile from the start: the four totals, the 19 counters (a dash for one nothing counted), Average speed, Lines bailed, Unique gaps; then any other counter
+        // every tile from the start: the four totals, the 19 counters (a dash for one nothing counted), Average speed, Lines bailed; then any other counter
         const auto value_of = [&rows](const char* label) {
             for (const st::Row& r : rows) {
                 if (r.label == label) {
@@ -1438,11 +1467,11 @@ void test_stats(const fs::path& scratch) {
             }
             return std::string("<absent>");
         };
-        CHECK(rows.size() == 27 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].value == "4" && rows[2].label == "Sessions played" && rows[2].value == "3" &&
-              rows[3].label == "Days played" && rows[3].value == "2" && value_of("Tricks landed") == "75" && value_of("Bails") != "-" && value_of("Distance") == "-" &&
+        CHECK(rows.size() == 24 && rows[0].label == "Time skating" && rows[0].value == "10 min" && rows[1].label == "Level visits" && rows[1].value == "4" &&
+              value_of("Sessions played") == "<absent>" && value_of("Days played") == "<absent>" && value_of("Tricks landed") == "75" && value_of("Bails") != "-" && value_of("Distance") == "-" &&
               value_of("Average speed") == "-" && value_of("Total points") == "-" && rows.back().label == "future_thing");
         const std::vector<st::Row> none = st::lifetime_rows({});
-        CHECK(none.size() == 26 && none[0].value == "0 s" && none[1].value == "0" && none[4].label == "Distance" && none[4].value == "-");
+        CHECK(none.size() == 23 && none[0].value == "0 s" && none[1].value == "0" && none[2].label == "Distance" && none[2].value == "-");
         // the records: every one the pages know, unset ones empty
         const auto slots = st::record_slots({});
         CHECK(slots.size() == std::size(st::kRecordKeys) && slots.size() == 9 && !slots[3].second && slots[3].first == "longest_manual_dist");
@@ -1648,7 +1677,7 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::special_checklist({cheated}, catalog)[0].landed == 0 && st::trick_checklist({cheated}, catalog)[0].got() == 0 &&
               st::own_specials({cheated}, catalog, 0, {"layback grind"})[0].landed == 0 && st::special_checklist({gv, cheated}, catalog)[0].landed == 2);
         const st::TrickSplit split = st::trick_split({tv});
-        CHECK(split.landed[static_cast<int>(st::TrickKind::air)] == 12 && split.landed[static_cast<int>(st::TrickKind::grind)] == 2 &&
+        CHECK(split.landed[static_cast<int>(st::TrickKind::air)] == 12 && split.landed[static_cast<int>(st::TrickKind::grind)] == 0 &&
               split.landed[static_cast<int>(st::TrickKind::bonus)] == 9 && split.landed[static_cast<int>(st::TrickKind::gap)] == 4 && split.specials == 2 && split.total() == 27);
         // the signature trick is never a bonus; the pony needs 20 landings and leaves bonuses out
         CHECK(st::signature_trick({tv}).name == "KICKFLIP" && st::signature_trick({tv}).value == 10);
@@ -1669,6 +1698,20 @@ void test_stats(const fs::path& scratch) {
         CHECK(st::is_pick_trick("kickflip") && !st::is_pick_trick("nose manual") && !st::is_pick_trick("BIG DROP"));
         CHECK(st::signature_trick({tv}).name == "kickflip" && st::one_trick_pony({tv}).trick == "kickflip" && st::one_trick_pony({tv}).permille == 600 &&
               st::kryptonite({tv}).name == "kickflip" && st::most_attempted({tv}).name == "kickflip");
+        // Go-To Grind: the most-landed grind or lip trick; Go-To Air: the most-landed air trick but the signature
+        CHECK(!st::go_to_trick({tv}, true).any && st::go_to_trick({tv}, true).need == "your first grind");
+        CHECK(st::go_to_trick({tv}, false).name == "melon" && st::go_to_trick({tv}, false).value == 10);
+        tv.tricks.push_back({"50-50", 3, 0});
+        CHECK(st::go_to_trick({tv}, true).name == "50-50" && st::go_to_trick({tv}, true).value == 3);
+        // the Signature cards: special, grind (no lip tricks, no specials), flip and grab (the catalog's page, else the name)
+        tv.tricks = {{"{the 900}", 4, 0}, {"kickflip", 9, 0}, {"melon", 6, 0}, {"Indy Nosebone", 7, 0}, {"nosestall", 20, 0}, {"BS 50-50", 3, 0},
+                     {"{layback grind}", 30, 0}, {"heelflip", 1, 0, 8, 8}, {"melon", 0, 0, 2, 2}};
+        const std::vector<st::CatalogTrick> cat = {{"melon", "Melon", st::TrickKind::air, false, "Grab"}, {"kickflip", "Kickflip", st::TrickKind::air, false, "Flip"}};
+        CHECK(st::signature_of({tv}, st::SignatureKind::special).name == "layback grind" && st::signature_of({tv}, st::SignatureKind::grind).name == "BS 50-50");
+        CHECK(st::signature_of({tv}, st::SignatureKind::flip, cat).name == "kickflip" && st::signature_of({tv}, st::SignatureKind::grab, cat).name == "Indy Nosebone");
+        CHECK(!st::signature_of({}, st::SignatureKind::grab).any && st::signature_of({}, st::SignatureKind::grab).need == "your first grab");
+        const auto bails = st::most_bailed({tv}, 5);
+        CHECK(bails.size() == 2 && bails[0].name == "heelflip" && bails[0].bailed_on == 8 && bails[1].name == "melon");
     }
     // records and history (S10): days across a month end and a year end, a visit just after midnight, timelines and ties
     {
@@ -1812,8 +1855,9 @@ void test_stats(const fs::path& scratch) {
         c.counters["points"] = 999999;   // a cheat's
         CHECK(st::total_points({a, b, c}) == 1500250 && st::total_points({}) == 0);
         CHECK(st::has_points({a}) && !st::has_points({make(93, "d", "free", 0, 0, 1000)}));
-        CHECK(st::points_text(0) == "0" && st::points_text(999999) == "999,999" && st::points_text(1000000) == "1.0m" && st::points_text(1999999) == "1.9m" &&
-              st::points_text(12345678) == "12.3m" && st::points_text(1200000000) == "1.2b" && st::points_text(25000000000LL) == "25.0b");
+        CHECK(st::points_text(0) == "0" && st::points_text(999999) == "999,999" && st::points_text(1000000) == "1.00m" && st::points_text(1999999) == "1.99m" &&
+              st::points_text(12345678) == "12.34m" && st::points_text(1205000000) == "1.20b" && st::points_text(25000000000LL) == "25.00b" &&
+              st::counter_text("cash", 2130000) == "$2.13m" && st::counter_text("points", 2134567) == "2.13m");
     }
     // a gap's name in sentence case: acronyms and the game's places and people kept, a new sentence after "!", not after "Co."
     CHECK(st::gap_case("[TC'S ROOF GAP]") == "TC's roof gap" && st::gap_case("[Table Transfer]") == "Table transfer" &&
@@ -1992,7 +2036,7 @@ void test_scores(const fs::path& scratch) {
         "# THPSource2 scores v2\r\nscore\tcombo\tmode\tlevel\tinitials\tdate\r\n120\t9\tcareer\t3\tZZ \t2027-01-01 00:00:00\r\n\r\n# a remark\r\n77\t1\tsingle\t13\tQQQ\t\r\n");
     CHECK(later.bad_lines == 0 && later.records.size() == 2);
     CHECK(later.records.size() == 2 && later.records[0].score == 120 && later.records[0].level == 3 && later.records[0].initials == "ZZ " &&
-          later.records[0].level_name == "New York City" && later.records[0].skater == -1 && later.records[1].level_name == "Custom park");
+          later.records[0].level_name == "NY City" && later.records[0].skater == -1 && later.records[1].level_name == "Custom park");
     // v1's order without a column line, and extra columns at the end
     const sc::File bare = sc::parse_text("2026-11-15 21:04:33\tsingle\t12\tWarehouse\t0\tTony Hawk\tAFC\t48210\textra\n");
     CHECK(bare.records.size() == 1 && bare.records[0].score == 48210);
@@ -2003,7 +2047,7 @@ void test_scores(const fs::path& scratch) {
         sc::Record speed = sc::make_record(sc::Mode::SpeedRun, 0, 0, "AFC", 912400, 0);
         speed.date = "2026-11-20 18:02:10";
         speed.time_ms = 245320;
-        CHECK(sc::format_line(speed) == "2026-11-20 18:02:10\tspeedrun\t0\tHangar\t0\tTony Hawk\tAFC\t912400\t245320\t\t");
+        CHECK(sc::format_line(speed) == "2026-11-20 18:02:10\tspeedrun\t0\tThe Hangar\t0\tTony Hawk\tAFC\t912400\t245320\t\t");
         const auto speed_back = sc::parse_line(sc::format_line(speed));
         CHECK(speed_back && speed_back->mode == sc::Mode::SpeedRun && speed_back->time_ms == 245320 && speed_back->judged == -1);
         CHECK(!sc::parse_line("2026-11-20 18:02:10\tspeedrun\t0\tHangar\t0\tTony Hawk\tAFC\t912400"));   // a speed run without its time
@@ -2090,6 +2134,10 @@ void test_scores(const fs::path& scratch) {
         CHECK(sc::best(file.records, 12, sc::Board::Scores, 10).size() == 1);   // a combo is not a run's score
         const auto per_level = sc::best_per_level(file.records, sc::Board::Combos);
         CHECK(per_level.size() == 2 && per_level[0].level == 0 && per_level[1].score == 31000);
+        // All on Combos: the top runs whatever the level, so Warehouse's two both come before Hangar's, and the count caps it
+        const auto overall = sc::best_overall(file.records, sc::Board::Combos, 10);
+        CHECK(overall.size() == 3 && overall[0].score == 31000 && overall[1].score == 24560 && overall[2].level == 0);
+        CHECK(sc::best_overall(file.records, sc::Board::Combos, 2).size() == 2);
         // the new bests of the session from the second combo on: Warehouse's 31,000 and Hangar's first
         const auto fresh = sc::new_bests(file.records, 2);
         CHECK(fresh.size() == 2 && fresh[0].mode == sc::Mode::Combo && fresh[0].level == 0 && fresh[1].score == 31000);
@@ -2194,13 +2242,13 @@ void test_scores(const fs::path& scratch) {
         Settings d = default_settings();
         CHECK(preset_of(d) == 0);
         apply_preset(d, 1);
-        CHECK(d.aspect == 1 && !d.fov_adjust && !d.hud_anchor && d.hud_size == 100 && !d.grind_meter && !d.music_now_playing && d.frame_rate == 30 && preset_of(d) == 1);
+        CHECK(d.aspect == 1 && !d.fov_fixed && !d.hud_anchor && d.hud_size == 100 && !d.grind_meter && !d.music_now_playing && d.frame_rate == 30 && preset_of(d) == 1);
         CHECK(!d.camera_stick && d.autokick == 2 && d.vibration == 2 && !d.play_movies && !d.psx_colour && d.fog_distance == 150 && d.internal_resolution == 1);
         apply_preset(d, 2);
         CHECK(d.aspect == 1 && !d.grind_meter && d.frame_rate == 30 && preset_of(d) == 2);
         CHECK(!d.camera_stick && d.scaling == 3 && d.psx_dither && d.internal_resolution == 0 && d.use_psx_textures && d.texture_filter == 0);
         apply_preset(d, 0);
-        CHECK(d.aspect == 0 && d.fov_adjust && d.hud_anchor && d.hud_size == 0 && d.frame_rate == 60 && d.music_now_playing && !d.grind_meter && preset_of(d) == 0);
+        CHECK(d.aspect == 0 && !d.fov_fixed && d.hud_anchor && d.hud_size == 0 && d.frame_rate == 60 && d.music_now_playing && !d.grind_meter && preset_of(d) == 0);
         CHECK(d.camera_stick && d.autokick == 1 && !d.play_movies);
         d.frame_rate = 120;
         CHECK(preset_of(d) == -1);   // the frame rate is part of the match

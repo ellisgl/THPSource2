@@ -46,7 +46,7 @@ void set_weather(int weather);
 // ---- Day to Night: the hour that passes ------------------------------------------------------------------------------------------------------------------------------
 // A run that counts down (a single session's two minutes, the competition's heats) goes from the morning stop to the night stop over its clock; a run without one (free
 // skate, a speed run's clock that counts up) takes `day_seconds` of the game's time (a pause holds it) and goes on round through the small hours to the morning at that pace.
-constexpr float kDayStart = 7.0f;    // Morning (the launcher's stop)
+constexpr float kDayStart = 6.0f;    // Morning (the launcher's stop)
 constexpr float kDayEnd = 23.5f;     // Night
 struct DayRun {
     bool counts_down = false;   // the run has a time limit the HUD counts down
@@ -74,6 +74,8 @@ struct LevelInfo {
     float sky_replace;     // 0..1: how far a chosen hour replaces the level's sky and fog colours with the clock's (W10: whatever the level's own hour)
     bool sky_band;         // its no-fog draws are only its sky models (no distant scenery, W1): at a chosen hour they are left out and the program's sky drawn instead (W10)
     float paint[3];        // W10: the gain that brings the level's textures to the levels' mean at a chosen hour (measured: weather.md, W10), so an hour looks alike everywhere
+    bool sky_outside;      // an indoor level whose sky class is the world outside (Skate Street's treeline and buildings): it takes the hour's whole curve, not the indoor half
+    bool sun_shafts;       // its untextured additive world draws are sunlight through the windows (the Warehouse's beams): faded out at night
 };
 [[nodiscard]] LevelInfo level_info(int level);
 

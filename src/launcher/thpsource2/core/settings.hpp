@@ -99,13 +99,15 @@ struct Settings {
     int resolution_y = 0;
     bool windowed = false;     // fullscreen, as PARTYMOD's default and the first run of a new file
     bool borderless = false;
-    int frame_rate = 60;       // OpenTony: 30 (the game's), 60 or 120; reaches the game as OT_FRAME_RATE (empty at 30)
+    int frame_rate = 60;       // OpenTony: 30 (the game's), 60, 120, 144, 165 or 240 (kFrameRates); reaches the game as OT_FRAME_RATE (empty at 30)
     int vsync = 0;            // OpenTony: -1 = the driver's default, 0 = off, 1 = on
 
     // [Window] (THPSource2): the picture's shape. 0 follows the window or display, 1 the original 4:3, then widescreen shapes (a 5 from an older file, the 4:3 picture
     // stretched to fill, is read as 0: the launcher no longer offers it; OT_ASPECT=stretch still works by hand)
     int aspect = 0;
-    bool fov_adjust = true;        // widen the view with the picture (Hor+, the height is kept); off: the 4:3 view's field of view for every shape
+    bool fov_fixed = false;        // off: a wide picture widens the view (Hor+, the 4:3 view's height is kept); on: the 4:3 view's horizontal angle at every shape,
+                                   // cropped above and below; OT_FOV. Not on a launcher page or in a preset: set [Window] FovFixed in the file by hand. The
+                                   // older FovAdjust key is not read: the Original presets saved it off, and with no row left nothing could turn it back on
     bool hud_anchor = true;        // in a level, a wide picture's HUD goes to the picture's edges (score and special meter left, switch icon right) instead of the 4:3 middle; OT_HUD_ANCHOR
     int hud_size = 0;              // the in-level HUD's size: 0 Auto (from the picture's height, auto_hud_size), else a percent, kHudSizeMin..kHudSizeMax; OT_HUD_SCALE
     int hud_margin = 0;            // percent (0..kHudMarginMax) of the picture kept clear at the edges the HUD is anchored to, for a TV that overscans; OT_HUD_MARGIN. Not on a
@@ -164,7 +166,7 @@ struct Settings {
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night, 5 Day to Night (morning to night over the run)
     int day_length = 10;           // Day to Night where the run has no countdown (Free Skate, a Goals Speed Run): minutes from morning to night, 2..30
-    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy, 4 Sunny (warmer by day, none of it at night)
+    int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy, 4 Clear (the engine's sunny) (warmer by day, none of it at night)
     int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
     int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
     int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
@@ -288,6 +290,9 @@ float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), 
 void shuffle_quick_start(Settings& settings, std::uint32_t random);
 void shuffle_split_screen(Settings& settings, std::uint32_t random);   // the Split Screen page's time of day and weather Shuffle boxes, on the launch's copy
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
+// The Quick Start's Skater list (and its Shuffle): every row but the fourth created skater (16), which the game's create screens never offer. A created skater
+// (13..15, Custom Skater A..C) plays as the player's newest career save has it, or as the game makes one (standalone_options.cpp load_saved_custom_skaters)
+bool quick_skater_offered(int skater);
 // The Quick Start's Goals Speed Run takes a level with ten goals of its own: Hangar, School II, New York City, Venice Beach, Philadelphia (not the three
 // competitions, not Chopper Drop and Skatepark Heaven, which have none, nor Downhill Jam, Skate Park and Warehouse, whose rows are Hangar's copied and whose
 // items the game never shows). The game's DLL has the same list (standalone_challenge.cpp speed_run_level).
@@ -299,6 +304,18 @@ extern const std::array<const char*, 20> kSkaterNames;   // the game's skater ro
 
 // PARTYMOD's saveSettings: a set resolution is at least 640 x 480
 void clamp_resolution(Settings& settings);
+
+// The frame rates the launcher offers and the game accepts (framepacing::supported_frame_rate), in the order of the Frame rate list; 30 is the game's own.
+inline constexpr int kFrameRates[] = {30, 60, 120, 144, 165, 240};
+inline constexpr int kFrameRateCount = static_cast<int>(sizeof(kFrameRates) / sizeof(kFrameRates[0]));
+inline bool supported_frame_rate(int rate) {
+    for (const int r : kFrameRates) {
+        if (r == rate) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // True when the frame rate cannot be shown evenly: vertical sync is not off (on, or the driver's default, usually on) and the display's refresh rate (Hz, 0 = unknown) is not a
 // whole multiple of it, so some frames stay up for one more refresh than others (120 on 144 Hz: 24 a second; 60 on 144 Hz too). A variable-refresh display does not judder, but

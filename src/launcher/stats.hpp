@@ -233,10 +233,10 @@ inline std::optional<Visit> parse_visit_line(const std::vector<std::string_view>
     v.date = std::string(f[2]);
     v.mode = std::string(f[3]);
     v.level = static_cast<int>(*level);
-    v.level_name = f[5].empty() ? opentony::scores::level_name(v.level) : std::string(f[5]);
+    v.level_name = f[5].empty() ? opentony::scores::level_name(v.level) : opentony::scores::current_level_name(f[5]);
     const auto skater = detail::number(f[6]);
     v.skater = skater && *skater >= 0 && *skater < 1000 ? static_cast<int>(*skater) : -1;
-    v.skater_name = f[7].empty() ? opentony::scores::skater_name(v.skater) : std::string(f[7]);
+    v.skater_name = f[7].empty() ? opentony::scores::skater_name(v.skater) : opentony::scores::current_skater_name(f[7]);
     v.cheat = f[8] == "1";
     v.millis = *millis;
     for (std::size_t k = 10; k < f.size(); ++k) {
@@ -766,6 +766,22 @@ inline std::map<std::string, BestRecord> best_records(const std::vector<Visit>& 
     return best;
 }
 
+// The most gaps landed in one timed run (a `single` or `career` visit, not Free Skate; no cheat): the You page's "Most gaps in a run" record, nullopt
+// until a timed run lands one
+inline std::optional<BestRecord> most_gaps_in_run(const std::vector<Visit>& visits) {
+    std::optional<BestRecord> best;
+    for (const Visit& v : visits) {
+        if (v.cheat || v.mode == "free") {
+            continue;
+        }
+        const std::int64_t gaps = v.counter("gaps");
+        if (gaps > 0 && (!best || gaps > best->value)) {
+            best = BestRecord{gaps, std::string(), v.id, v.date, v.level, v.level_name, v.skater, v.skater_name};
+        }
+    }
+    return best;
+}
+
 // Visits a day ("2026-11-26"), oldest day first; a visit with no date is left out
 inline std::vector<std::pair<std::string, int>> visits_per_day(const std::vector<Visit>& visits) {
     std::map<std::string, int> days;
@@ -1015,7 +1031,7 @@ inline std::string key_label(const std::string& key) {
         {"top_speed", "Top speed"}, {"biggest_drop", "Biggest drop"}, {"highest_air", "Highest air"}, {"longest_air_ms", "Longest air"}, {"longest_grind_ms", "Longest grind"},
         {"longest_grind_dist", "Furthest grind"}, {"longest_manual_ms", "Longest manual"}, {"longest_manual_dist", "Furthest manual"}, {"longest_clean_ms", "Longest clean run"},
         {"lines_landed", "Trick lines landed"}, {"perfect", "Perfect landings"}, {"sloppy", "Sloppy landings"}, {"switch", "Switch tricks"},
-        {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"},
+        {"gaps", "Gaps landed"}, {"cash", "Cash collected"}, {"longest_line", "Longest trick line"}, {"best_combo", "Biggest combo"}, {"top_score", "Top 2-min score"}, {"run_gaps", "Most gaps in a run"},
         {"specials", "Specials landed"}, {"special_ms", "Time with special"}, {"goals", "Career goals completed"}, {"points", "Total points"},
     };
     for (const auto& [k, name] : kNames) {
@@ -1035,6 +1051,7 @@ struct Row {
 // How a counter's or a record's number reads: `_ms` ones are milliseconds (a total as "1 h 2 min", a moment as "3.4 s"), `_s` seconds, distances (`dist`,
 // `grind_dist`, `longest_grind_dist`, `longest_manual_dist`, `highest_air`) the game's units, `top_speed` units a second, `cash` dollars, `longest_line` tricks, the rest counts with
 // thousands separators
+inline std::string points_text(std::int64_t points);
 inline std::string counter_text(const std::string& key, std::int64_t value, Units u = Units::metric) {
     const auto ends = [&key](const char* tail) {
         const std::size_t n = std::char_traits<char>::length(tail);
@@ -1053,7 +1070,10 @@ inline std::string counter_text(const std::string& key, std::int64_t value, Unit
         return speed_text(value, u);
     }
     if (key == "cash") {
-        return "$" + opentony::scores::thousands(value);
+        return "$" + points_text(value);   // $999,999, then $2.13m
+    }
+    if (key == "points") {
+        return points_text(value);
     }
     if (key == "longest_line") {
         return opentony::scores::thousands(value) + (value == 1 ? " trick" : " tricks");
@@ -1083,8 +1103,6 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
     std::vector<Row> rows;
     rows.push_back({"Time skating", duration_text(t.millis)});
     rows.push_back({"Level visits", opentony::scores::thousands(t.visits)});
-    rows.push_back({"Sessions played", opentony::scores::thousands(static_cast<std::int64_t>(sessions(visits).size()))});
-    rows.push_back({"Days played", opentony::scores::thousands(static_cast<std::int64_t>(visits_per_day(visits).size()))});
     static const char* const kFirst[] = {"dist", "grind_dist", "air_ms", "grind_ms", "manual_ms", "wall_ms", "lip_ms", "tricks", "bails", "lines_landed",
                                          "perfect", "sloppy", "switch", "gaps", "specials", "special_ms", "cash", "goals", "points"};
     // every tile shows from the start: a total nothing has counted yet reads "-"
@@ -1121,10 +1139,6 @@ inline std::vector<Row> lifetime_rows(const std::vector<Visit>& visits, Units u 
                 }
             }
             rows.push_back({"Lines bailed", landed + bailed > 0 ? std::to_string((bailed * 100 + (landed + bailed) / 2) / (landed + bailed)) + " %" : std::string("-")});
-        }
-        if (std::string_view(key) == "gaps") {
-            const std::size_t distinct = gaps_found(visits).size();
-            rows.push_back({"Unique gaps", distinct > 0 ? opentony::scores::thousands(static_cast<std::int64_t>(distinct)) : std::string("-")});
         }
     }
     for (const auto& [key, value] : t.counters) {
@@ -1727,9 +1741,9 @@ inline std::map<std::pair<int, int>, GridCell> skater_level_grid(const std::vect
 // The landings by kind (air, grind, manual, lip, wall, bonus) from the trick lines, and the gaps from gaps_found
 struct TrickSplit {
     std::int64_t landed[kTrickKindCount] = {};
-    std::int64_t specials = 0;   // of all of them, specials (a special is also an air trick, a grind, ...)
+    std::int64_t specials = 0;   // specials, counted on their own: not in landed[] under their kind
     std::int64_t total() const {
-        std::int64_t n = 0;
+        std::int64_t n = specials;
         for (const std::int64_t k : landed) {
             n += k;
         }
@@ -1742,8 +1756,7 @@ inline TrickSplit trick_split(const std::vector<Visit>& visits) {
     for (const Visit& v : visits) {
         for (const Trick& t : v.tricks) {
             if (!is_gap_name(t.name)) {
-                out.landed[static_cast<int>(trick_kind(t.name))] += t.landed;
-                out.specials += is_special_name(t.name) ? t.landed : 0;
+                (is_special_name(t.name) ? out.specials : out.landed[static_cast<int>(trick_kind(t.name))]) += t.landed;
             }
         }
     }
@@ -2061,6 +2074,87 @@ inline Pick most_attempted(const std::vector<Visit>& visits) {
     return out;
 }
 
+// Go-To Grind: the most-landed grind or lip trick. Go-To Air: the most-landed air trick (grabs and flips) but the Signature Trick, so the two cards differ.
+// A tie goes to the trick_counts order (most landed, then by name).
+inline Pick go_to_trick(const std::vector<Visit>& visits, bool grinds) {
+    Pick out;
+    const std::vector<TrickCount> counts = trick_counts(visits);
+    const Pick sig = signature_trick(visits);
+    for (const TrickCount& t : counts) {
+        if (t.landed <= 0 || !is_pick_trick(t.name)) {
+            continue;
+        }
+        const TrickKind kind = trick_kind(t.name);
+        const bool fits = grinds ? (kind == TrickKind::grind || kind == TrickKind::lip) : (kind == TrickKind::air && !(sig.any && shown_name(t.name) == sig.name));
+        if (fits) {
+            out.any = true;
+            out.name = shown_name(t.name);
+            out.value = t.landed;
+            return out;
+        }
+    }
+    out.need = grinds ? "your first grind" : "a second air trick";
+    return out;
+}
+
+// The Tricks tab's Signature cards: the most-landed special, grind (lip tricks not), flip and grab. Grind, flip and grab leave specials out. Flip or grab is the
+// catalog's page for the trick; a trick the catalog does not have (or no catalog) is a grab when its name has a grab's word, else a flip. Ties: trick_counts' order.
+enum class SignatureKind { special, grind, flip, grab };
+inline bool is_grab_name(std::string_view name, const std::vector<CatalogTrick>& catalog) {
+    for (const CatalogTrick& c : catalog) {
+        if ((c.group == "Flip" || c.group == "Grab") && catalog_matches(c.name, name)) {
+            return c.group == "Grab";
+        }
+    }
+    static const char* const kGrabWords[] = {"grab", "air", "indy", "melon", "method", "madonna", "benihana", "japan", "judo", "crossbone", "stalefish",
+                                             "rocket", "nosebone", "tuck knee", "salad", "stiffy", "900", "kick flip mute"};
+    const std::string key = match_key(name);
+    return std::any_of(std::begin(kGrabWords), std::end(kGrabWords), [&key](const char* w) { return key.find(w) != std::string::npos; });
+}
+inline Pick signature_of(const std::vector<Visit>& visits, SignatureKind which, const std::vector<CatalogTrick>& catalog = {}) {
+    Pick out;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (t.landed <= 0 || !is_pick_trick(t.name)) {
+            continue;
+        }
+        const bool special = is_special_name(t.name);
+        const TrickKind kind = trick_kind(t.name);
+        bool fits = false;
+        switch (which) {
+            case SignatureKind::special: fits = special; break;
+            case SignatureKind::grind: fits = !special && kind == TrickKind::grind; break;
+            case SignatureKind::flip: fits = !special && kind == TrickKind::air && !is_grab_name(t.name, catalog); break;
+            case SignatureKind::grab: fits = !special && kind == TrickKind::air && is_grab_name(t.name, catalog); break;
+        }
+        if (fits) {
+            out.any = true;
+            out.name = shown_name(t.name);
+            out.value = t.landed;
+            return out;
+        }
+    }
+    static constexpr const char* kNeed[] = {"your first special", "your first grind", "your first flip", "your first grab"};
+    out.need = kNeed[static_cast<int>(which)];
+    return out;
+}
+
+// The tricks bailed on most (the last trick of a bailed line), most first; a tie to the one landed less, then by name. At most `count`.
+inline std::vector<TrickCount> most_bailed(const std::vector<Visit>& visits, std::size_t count) {
+    std::vector<TrickCount> out;
+    for (const TrickCount& t : trick_counts(visits)) {
+        if (t.bailed_on > 0 && is_pick_trick(t.name)) {
+            out.push_back(t);
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const TrickCount& a, const TrickCount& b) {
+        return a.bailed_on != b.bailed_on ? a.bailed_on > b.bailed_on : a.landed < b.landed;
+    });
+    if (out.size() > count) {
+        out.resize(count);
+    }
+    return out;
+}
+
 // ---- career goals (S12) ----
 
 // Each goal got (the `goal` records: the ms of skating into the visit), one a level and goal, by level and goal number: the fastest, the times got (a career save
@@ -2345,14 +2439,15 @@ inline std::int64_t total_points(const std::vector<Visit>& visits) {
 inline bool has_points(const std::vector<Visit>& visits) {
     return std::any_of(visits.begin(), visits.end(), [](const Visit& v) { return v.counters.count("points") != 0; });
 }
-// 999,999, then 1.2m, then 1.2b (one decimal, rounded down, so 1,999,999 is 1.9m)
+// 999,999, then 2.13m, then 2.13b (two decimals, rounded down, so 1,999,999 is 1.99m)
 inline std::string points_text(std::int64_t points) {
     if (points < 1000000) {
         return opentony::scores::thousands(points);
     }
     const bool billions = points >= 1000000000;
-    const std::int64_t tenths = points / (billions ? 100000000 : 100000);
-    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + (billions ? "b" : "m");
+    const std::int64_t hundredths = points / (billions ? 10000000 : 10000);
+    const std::int64_t frac = hundredths % 100;
+    return std::to_string(hundredths / 100) + "." + (frac < 10 ? "0" : "") + std::to_string(frac) + (billions ? "b" : "m");
 }
 
 // ---- where you skate and bail (S13) ----

@@ -25,7 +25,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
+#include <filesystem>
 #include <random>
 #include <string>
 #include <vector>
@@ -286,26 +288,22 @@ void read_options() {
         runtime::host_options().hud_margin = static_cast<float>(percent("OT_HUD_MARGIN", 0.0, 10.0, 0.0) / 100.0);
     }
     if (const char* rate = std::getenv("OT_FRAME_RATE"); rate != nullptr && *rate != '\0') {
-        if (std::strcmp(rate, "60") == 0) {
-            o.frame_rate = 60;
-        } else if (std::strcmp(rate, "120") == 0) {
-            o.frame_rate = 120;
-        } else if (std::strcmp(rate, "30") != 0) {
-            std::printf("options: frame rate '%s' is not supported (30, 60 or 120); staying at 30\n", rate);
+        char* end = nullptr;
+        const long value = std::strtol(rate, &end, 10);
+        if (end != rate && *end == '\0' && runtime::framepacing::supported_frame_rate(static_cast<int>(value))) {
+            o.frame_rate = static_cast<int>(value);
+        } else {
+            std::printf("options: frame rate '%s' is not supported (30, 60, 120, 144, 165 or 240); staying at 30\n", rate);
             std::fflush(stdout);
         }
     }
     {
-        runtime::framepacing::Pacing pacing;
-        if (o.frame_rate != 30) {
-            pacing.limiter_ticks = 1;
-            pacing.exact_clock = true;
-            pacing.count_30hz = true;
-            pacing.period_ticks = o.frame_rate == 120 ? 0.5 : 1.0;
-            // F2A: 120 runs on the sub-tick clock; OT_SUB_TICK=1 puts 60 on it too (a measurement switch: it must give what 60 gives on whole ticks)
-            pacing.sub_tick = o.frame_rate == 120 || flag("OT_SUB_TICK");
-            // F2B: at 120 a small value times the frame scale (64) keeps its fraction for the next frame; OT_CARRY=0 switches that off (a measurement switch)
-            pacing.carry_fraction = o.frame_rate == 120 && !(std::getenv("OT_CARRY") != nullptr && std::strcmp(std::getenv("OT_CARRY"), "0") == 0);
+        runtime::framepacing::Pacing pacing = runtime::framepacing::pacing_for(o.frame_rate);
+        if (o.frame_rate == 60 && flag("OT_SUB_TICK")) {
+            pacing.sub_tick = true;   // F2A: OT_SUB_TICK=1 puts 60 on the sub-tick clock too (a measurement switch: it must give what 60 gives on whole ticks)
+        }
+        if (pacing.carry_fraction && std::getenv("OT_CARRY") != nullptr && std::strcmp(std::getenv("OT_CARRY"), "0") == 0) {
+            pacing.carry_fraction = false;   // F2B: OT_CARRY=0 switches the carried fractions off (a measurement switch)
         }
         runtime::framepacing::set_pacing(pacing);
     }
@@ -323,7 +321,22 @@ void read_options() {
         o.quick_mode = QuickMode::Single;
     }
     runtime::host_options().speed_run = o.quick_level >= 0 && o.quick_mode == QuickMode::SpeedRun;
+    // the end-of-run menu's Level Select (host_options.hpp quick_levels): every level of the game (not a custom park); a speed run only the levels with goals, where a
+    // speed run stays one. The Split Screen keeps the line greyed (its players and rules are chosen for its level in the launcher)
+    if (o.quick_level >= 0 && !split_options().active) {
+        for (int level = 0; level <= 12; ++level) {
+            if (o.quick_mode != QuickMode::SpeedRun || speed_run_level(level)) {
+                runtime::host_options().quick_levels |= 1u << level;
+            }
+        }
+    }
+    // a Quick Start that is not a competition plays a level's opening shot without the heat title (host_options.hpp plain_intro); a Split Screen has two players, where the shot never plays
+    runtime::host_options().plain_intro = o.quick_level >= 0 && (o.quick_mode == QuickMode::Single || o.quick_mode == QuickMode::FreeSkate);
+    // a Quick Start that is not a competition: no crowd cheers, roars, groans or boos (host_options.hpp quiet_crowd); the Split Screen and Career keep them
+    runtime::host_options().quiet_crowd = o.quick_level >= 0 && o.quick_mode != QuickMode::Competition && !split_options().active;
     o.speed_run_cash = flag("OT_SPEED_RUN_CASH");
+    o.quick_wait = o.quick_level >= 0 && (o.quick_mode == QuickMode::Single || o.quick_mode == QuickMode::Competition) && flag("OT_QUICK_WAIT");
+    runtime::host_options().quick_wait_play = o.quick_wait;
     if (const char* look = std::getenv("OT_QUICK_LOOK"); look != nullptr && (look[0] >= '0' && look[0] <= '3' && look[1] == '\0')) {
         o.quick_look = *look - '0';
     }
@@ -534,11 +547,12 @@ void shuffle_first_song() {
     std::fflush(stdout);
 }
 
-// A Goals Speed Run waits on its goals screen (the level's checklist, with Play and Back) so the player can read the goals; every other quick start presses Play itself,
-// and so does a speed run under OT_SPEED_RUN_TEST (a headless check has no one to press it)
+// A Goals Speed Run waits on its goals screen (the level's checklist, with Play and Back) so the player can read the goals, and a single session or competition from the
+// launcher (OT_QUICK_WAIT) on its rules screen, which then has PLAY alone (GoalScreens::loading_start); every other quick start presses Play itself, and so does a speed
+// run under OT_SPEED_RUN_TEST (a headless check has no one to press it)
 bool player_starts_run() {
     static const bool test = std::getenv("OT_SPEED_RUN_TEST") != nullptr;
-    return game_options().quick_mode == QuickMode::SpeedRun && !test;
+    return (game_options().quick_mode == QuickMode::SpeedRun && !test) || game_options().quick_wait;
 }
 
 // Enter for the first five tests of the key since the rules screen came up, then up (standalone_scenario.cpp's summary_tick)
@@ -661,6 +675,18 @@ void options_each_poll() {
         stats_shutdown();
         ExitProcess(0);
     }
+    if (int& next = runtime::host_options().quick_next_level; next >= 0) {
+        // the end-of-run menu's level list chose a level (FrontScreens::update_late): the game leaves the level for the shell's level select, which the quick start
+        // passes over again as at the start (options_before_call), now answering this level; the mode, skater, look, tricks, stats and the atmosphere stay the launcher's
+        std::printf("options: quick start: level select, level %d next\n", next);
+        std::fflush(stdout);
+        g_options.quick_level = next;
+        next = -1;
+        g_quick.level_select = 0;
+        g_quick.summary_armed = true;
+        g_quick.summary_active = false;
+        g_quick.summary_ticks = 0;
+    }
     write_wide_aspect();
     write_unlocks(o);
     write_initials(o);
@@ -697,7 +723,7 @@ void options_each_poll() {
 
 // The quick start is the scenario bootstrap's way into a level (standalone_scenario.cpp: the retail capture's own, run thousands of times) with the free skate's mode
 // and the player's skater: the main menu sees its confirm key and its answer becomes "level select"; the level select is passed over, its answer the level.
-// After that the game is on its own: End Run leads back to the shell as it always does.
+// After that the game is on its own, until the end-of-run menu's level list picks another level (options_each_poll): the level select is passed over once more.
 bool options_watch_calls() { return game_options().quick_level >= 0 && !g_quick.finished(); }
 
 bool options_watch_call(std::uint32_t address) { return options_watch_calls() || challenge_watches(address); }
@@ -706,6 +732,72 @@ void options_before_bindings() {
     if (options_watch_calls() && retail<std::uint32_t>(kControlMode) != 0) {
         summary_tick();
     }
+}
+
+// The created skaters of the player's newest career save, for a Quick Start that chose one (characters 13..16). A quick start loads no save, so the game has the
+// created skaters a fresh image makes (its own "Skater A" .. "Skater D", each slot a look of its own); this copies the three parts of the save's career image that
+// make them (re/evidence/functions/career-save-runtime.md): their career records (rows 13..16, 0x104 bytes each: stats, tricks, the appearance blob), the four custom
+// records (image +0x1a20, 0x200: name, valid byte, parts) and the appearance staging block (+0x1c64, 0x160). The file is only read. The level builds the skater from
+// these when it loads, as after the main menu's Load Game. No usable save: nothing is copied and the game's own created skaters play.
+void load_saved_custom_skaters() {
+    constexpr std::uint32_t kImage = 0x00568a68;           // the career image (Career, career_save.cpp)
+    constexpr std::size_t kPayload = 0x200;                // the image's place in a .SAV, after the memory card header
+    constexpr std::size_t kImageSize = 0x1dc4;
+    constexpr std::uint32_t kMagic = 0x101500;
+    constexpr std::size_t kValid = 0x1a46;                 // custom record 0's valid byte (0 or 1; Career_ApplyLoadedSave)
+    struct Part {
+        std::size_t offset, size;
+    };
+    static constexpr Part kParts[] = {{4 + 13 * 0x104, 4 * 0x104}, {0x1a20, 0x200}, {0x1c64, 0x160}};
+    const char* folder = std::getenv("OPENTONY_SAVES_DIR");
+    std::error_code error;
+    const std::filesystem::path dir = folder != nullptr && *folder != '\0' ? std::filesystem::u8path(folder) : std::filesystem::current_path(error);
+    std::vector<std::uint8_t> best;
+    std::filesystem::path best_path;
+    std::filesystem::file_time_type best_time{};
+    for (std::filesystem::directory_iterator it(dir, error), end; !error && it != end; it.increment(error)) {
+        std::string ext = it->path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext != ".sav" || !it->is_regular_file(error)) {
+            continue;
+        }
+        const std::filesystem::file_time_type time = it->last_write_time(error);
+        if (error || (!best.empty() && time <= best_time)) {
+            continue;
+        }
+#ifdef _WIN32
+        std::FILE* file = _wfopen(it->path().c_str(), L"rb");
+#else
+        std::FILE* file = std::fopen(it->path().c_str(), "rb");   // the iterator's own path: already the real (narrow) file name
+#endif
+        if (file == nullptr) {
+            continue;
+        }
+        std::vector<std::uint8_t> bytes(kPayload + kImageSize);
+        const bool whole = std::fread(bytes.data(), 1, bytes.size(), file) == bytes.size();
+        std::fclose(file);
+        std::uint32_t magic = 0;
+        std::memcpy(&magic, bytes.data() + kPayload, 4);
+        if (whole && magic == kMagic && bytes[kPayload + kValid] <= 1) {   // a career save (a replay or a park has no such image) that the game itself would load
+            best = std::move(bytes);
+            best_path = it->path();
+            best_time = time;
+        }
+    }
+    if (best.empty()) {
+        std::printf("options: quick start: no career save with created skaters; the game's own\n");
+        std::fflush(stdout);
+        return;
+    }
+    for (const Part& part : kParts) {
+        for (std::size_t k = 0; k < part.size; ++k) {
+            retail<std::uint8_t>(kImage + static_cast<std::uint32_t>(part.offset + k)) = best[kPayload + part.offset + k];
+        }
+    }
+    std::printf("options: quick start: created skaters from %s\n", reinterpret_cast<const char*>(best_path.filename().u8string().c_str()));
+    std::fflush(stdout);
 }
 
 int options_choose_skater(int skater, int look) {
@@ -753,6 +845,9 @@ bool options_before_call(std::uint32_t address, std::vector<std::uint32_t>& args
             write_max_stats();
         }
         shuffle_first_song();
+        if (o.quick_skater >= 13 && o.quick_skater <= 16 && !split_options().active) {   // a created skater: the player's own, from their newest career save
+            load_saved_custom_skaters();
+        }
         options_choose_skater(o.quick_skater, o.quick_look);
         if (o.has_quick_tricks && !split_options().active) {
             write_quick_tricks(o.quick_tricks);   // after the choice, so nothing the select does can set the record's tricks again

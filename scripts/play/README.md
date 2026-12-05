@@ -36,6 +36,8 @@ they are tracked now.
 | `g9/ride.py`, `g9/replay_shots.py` | ride forward or replay a player's script and keep chosen frames as PNG |
 | `g1/shot.py`, `g1/crop.py` | a level rendered headless (SDL GL under Wine + Xvfb), chosen frames as PNG; crops of them |
 | `qs/run.py NAME LEVEL MODE DELIVERIES [poll:key:hold ...]` | a headless quick start with keys by poll |
+| `qs/shots.py NAME LEVEL MODE DELIVERIES SHOTS [poll:key:hold ...]` | the same with chosen frames as PNG (xvfb, SDL video); a key may be a DirectInput code (`0x48`: numpad 8, the menus' Back). Frames trail polls by 50 to 100 |
+| `qs/level_select.sh NAME [LEVEL] [VAR=value ...]` | a waiting single session through End Run to the end menu's Level Select and the same level: the rules screen after a level select, held (16:9, sunset) |
 | `qs/career.py NAME DELIVERIES SCORE KEYS` | PLAY's career headless through the real menus (levels unlocked); `ENTERS=4` and `right,right` start Marseille's career contest |
 | `qp/run.py SCRIPT TAG MODE` | a headless quick start replaying a script, frames 300..2400 |
 | `fr/sweep.py`, `fr/trick.py`, `fr/trf.py` | frame-rate checks: parallel sweeps (4 workers, staggered), tricks at 30/60, traffic and platforms per delivery |
@@ -105,6 +107,13 @@ they are tracked now.
 | `w10/all_hours.sh PREFIX [FRAME] [LEVELS..]` | W10: `w2/hours.sh` over the 13 levels one after another (Default and the four stops each) -> `build/w2/<PREFIX>_L<n>_sheet.png`, about 11 minutes |
 | `w10/paint.py PREFIX [STOP]` | W10: each level's world colour in those frames (lower 45 %, the skater's columns out) and the paint gain toward the open levels' mean (`LevelInfo.paint`); with a stop, how alike that hour looks |
 | `daynight/pass.sh LEVEL PREFIX` | Day to Night: a 30-second day headless (free skate, 30 fps: frame 900 is night), frames 120, 900 and 1800 over the fixed hours 7, 15 and 23.5 -> `build/w2/<PREFIX>_sheet.png` (about 2 minutes) |
+
+## Night: daylight indoors (play fix 2026-12-05)
+
+| Script | Does |
+|---|---|
+| `night/replay.sh RUN_FOLDER TAG POLLS FRAMES [VAR=..]` | a player's Quick Start run (its `input.txt`, and level, skater, camera, free look and tricks from its `build.txt`) replayed headless at Night (`OT_ATMOSPHERE=hour=23.5` unless given) through `w4/run.py`: `build/w4/shots/TAG/frame_NNNNN.png`. It drifts from the run, but passes the same places: shoot every 100 frames, pick the screenshot's view |
+| `night/pixel_probe.py apply\|remove` (+ `pixel_probe.inc`) | a probe, **not for commit**, in the GL backend: with `OT_PIXEL_PROBE="x,y;x,y"` and `OT_PIXEL_PROBE_FRAMES=a-b` every draw over those pixels is printed (texture key, flags, blend, depth, colour). How the panes and beams of `lit_textures.h` were found; `remove` is a `git checkout` of `sdl_video_gl.cpp` |
 
 ## Split screen SS1: the two-player probe (plan `Splitscreen.md`)
 

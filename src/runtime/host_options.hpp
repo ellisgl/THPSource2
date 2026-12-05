@@ -25,12 +25,18 @@ struct HostOptions {
     //   2 retry: pause, then take the pause menu's Retry choice on its first frame (the retry hotkey), so the pause set-up and tear-down are retail's own
     //   3 retry, menu up (set by the update itself)
     int request = 0;
-    // The launcher's quick start (OT_QUICK_START): the player is kept out of anything that writes the save file or leads back to the shell. The end-of-run menu's Level
-    // Select, Update save file, Save Career and Spend Some Cash lines and the replay menus' Save Replay are greyed (CMenu's own "cannot be chosen", the cursor passes over them), the
+    // The launcher's quick start (OT_QUICK_START): the player is kept out of anything that writes the save file or leads back to the shell. The end-of-run menu's Update
+    // save file, Save Career and Spend Some Cash lines and the replay menus' Save Replay are greyed (CMenu's own "cannot be chosen", the cursor passes over them), the
     // career's "Save Career?" questions after an unlock message are answered No without being asked, and the pause menu has a Quit line: Quit there or on the end-of-run
     // menu, once confirmed, sets quit_to_launcher, and the host ends the program at its next poll (the launcher comes back, as with the Quit hotkey).
     bool quick_play = false;
     bool quit_to_launcher = false;
+    // The quick start's Level Select (the end-of-run menu's line): a list of the levels in the menu's own font (FrontScreens status kStatusQuickLevels, the game's names from
+    // its level table), the current one under the cursor. quick_levels has bit L set for each level L offered (the host's choice: a Goals Speed Run offers only the levels
+    // with goals); 0 keeps the line greyed (the Split Screen). The chosen level goes to quick_next_level and the menu takes retail's Level Select way out of the level
+    // (the shell's level select, which the host passes over as at the start, answering that level with everything else the launcher set: mode, skater, tricks, weather).
+    std::uint32_t quick_levels = 0;
+    int quick_next_level = -1;
     // The launcher's Split Screen (OT_SPLIT_SCREEN; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The game's split screen is
     // switched off by CoreKit::display, which writes layout 0 to the viewport word every frame; with split_screen it keeps the word LaunchGame set (never one it did not:
     // Horse's one view has a single skater, and a second view of a null player faults). LaunchGame sets split_layout (1 side by side, 2 top / bottom) where retail sets 1.
@@ -54,6 +60,9 @@ struct HostOptions {
     // The goals screen (the career's level checklist, GoalScreens::goals_run) is up and waiting for the player. A Goals Speed Run waits there for Play instead of passing
     // the screen by itself (standalone_options.cpp); its clock starts once the screen is gone. In a quick start the screen's Back goes to the launcher, not to the shell.
     bool goals_screen_up = false;
+    // A Single Session or Competition quick start from the launcher (OT_QUICK_WAIT): its rules screen (GoalScreens::loading_start, then goals_run) shows PLAY alone, in the
+    // middle (retail's prompt mode 2), and waits for it; the screen's Back (Esc, the pad's back button) does nothing there. Off: the quick start presses PLAY itself.
+    bool quick_wait_play = false;
     // The quick start's Goals Speed Run (OT_QUICK_MODE=speedrun): a career run whose clock counts up (the skater's +0x2cc8 holds the time so far, the count-up byte
     // 0x029da3a4 set: retail's own mode of the clock, standalone_options.cpp writes both every poll). Panel::display_holding draws it without the last-ten-seconds flash
     // and beep, which retail's count-up keeps from the countdown and which would sound in the run's first ten seconds.
@@ -62,9 +71,17 @@ struct HostOptions {
     //   judge_level   the level whose judging Competition::judge_score uses (its three score thresholds and its deduction rule), -1 the level in play: 7, The Bullring.
     //                 Set, GoalScreens::loading_start gives a contest that is not one of the three the plain loading picture (retail leaves its lines unset there)
     //   hold_intro    the level has no point for the competition's opening shot (its record's position and turns are all 0, as on every level that is not a contest but
-    //                 Chopper Drop): CameraKit::point_mode keeps the shot where the first frame put it, behind the skater, instead of swinging in from the world's origin
+    //                 Chopper Drop): CameraKit::point_mode swoops in from high up and further back, looking down at the skater, instead of swinging in from the world's origin
     int judge_level = -1;
     bool hold_intro = false;
+    // A Quick Start that is not a competition (single session, free skate): on a level whose record has an opening shot (Marseille, Skate Street, The Bullring,
+    // Chopper Drop) the shot plays at the start (CoreKit's level start: retail plays it there only in a contest or on Chopper Drop), and CameraKit::start_competition_intro
+    // leaves out the heat title ("level - heat 1"): the fly-in without a competition's words
+    bool plain_intro = false;
+    // A Quick Start that is not a competition (free skate, single session, goals speed run): the crowd's reactions to a trick, a score, a bail and its boos are not
+    // heard (AudioGame's crowd_react_*, crowd_boo; retail cheers on the levels with a crowd, Skate Street's too, in every mode). The reactions still draw their random
+    // numbers, so the run is the same run; only the sounds are left out. Career, the Split Screen and a competition quick start keep them.
+    bool quiet_crowd = false;
     // The custom soundtrack plays (standalone_music.cpp): the pause menu's Sound > TRACK line (FrontScreens::display, status 0x2f) shows "--" in place of the game's track
     // number, which names a disc track the playlist has replaced. The line still skips songs
     bool custom_soundtrack = false;

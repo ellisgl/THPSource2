@@ -4,7 +4,7 @@
 [![Licence: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20(x86--64)-blue)
 
-**A full decompilation of Tony Hawk's Pro Skater 2 rebuilt into a native modern game, built as native x86-64 Linux programs** [x32|PC|2000] → [x64|Linux]. Any resolution or aspect ratio, up to 120fps, unlimited draw distance, texture upscaling, new game modes and much more. Bring your own copy of the game.
+**A full decompilation of Tony Hawk's Pro Skater 2 rebuilt into a native modern game, built as native x86-64 Linux programs** [x32|PC|2000] → [x64|Linux]. Any resolution or aspect ratio, up to 240fps, unlimited draw distance, texture upscaling, new game modes and much more. Bring your own copy of the game.
 
 > **This is the Linux fork of [THPSource2](https://github.com/afcurtis/THPSource2).** The `linux-native` branch is upstream's code with a native
 > x86-64 Linux build added: the game, its runner and the launcher run as Linux programs, with no Wine and no Windows build involved. It follows
@@ -43,7 +43,7 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 
 ## What you get
 
-- **Up to 120 fps, physics decoupled across the board.** Skating, timers and the world all run at the game's own speed, whatever the
+- **Up to 240 fps, physics decoupled across the board.** Skating, timers and the world all run at the game's own speed, whatever the
   frame rate.
 - **Unlimited draw distance.** No fog and no pop-in: the whole level is in view, all the time.
 - **Any resolution, any aspect ratio.** Widescreen and ultrawide with the field of view to match.
@@ -56,10 +56,10 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 - **New game modes.** Goals Speed Runs with a clock that counts up, Competitions on any level, and Free Skate or a Single Session as any
   skater, independently of your career save but with centralised high scores.
 - **Split Screen.** Two players side by side on one PC: Free Skate, Trick Attack, Graffiti, Tag, Horse, and the new Combo Duel and Gap Hunt.
-- **Time of day and weather.** Any level at dawn, midday, sunset or night, or a Day to Night run that passes from morning to night. Sunny, Overcast,
+- **Time of day and weather.** Any level at dawn, midday, sunset or night, or a Day to Night run that passes from morning to night. Clear, Overcast,
   Rainy or Snowy, with the sound to match.
 - **Progress.** Every session is recorded: completion for each level and skater, records, your top tricks, gaps found and career goals.
-- **A high score board in the launcher**: scores, speed-run times and competition medals, level by level.
+- **A high score board in the launcher**: scores, combos, speed-run times and competition medals, level by level.
 - **The HUD your way.** Scale it, hide it, or add the hidden grind balance meter and a new now playing music visual.
 - **Play it as intended.** Original PC and Original PSX presets + a curved CRT screen filter.
 - **Fully portable.** Your install becomes a native x86-64 Linux application in one folder: put it anywhere, and settings, saves and mods
