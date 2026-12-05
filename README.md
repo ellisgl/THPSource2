@@ -6,10 +6,11 @@
 
 **A full decompilation of Tony Hawk's Pro Skater 2 rebuilt into a native modern game, built as native x86-64 Linux programs** [x32|PC|2000] → [x64|Linux]. Any resolution or aspect ratio, up to 240fps, unlimited draw distance, texture upscaling, new game modes and much more. Bring your own copy of the game.
 
-> **This is the Linux fork of [THPSource2](https://github.com/afcurtis/THPSource2).** The `linux-native` branch is upstream's code with a native
-> x86-64 Linux build added: the game, its runner and the launcher run as Linux programs, with no Wine and no Windows build involved. It follows
-> upstream's `main` by merging it in. For the Windows release, go to [upstream](https://github.com/afcurtis/THPSource2/releases/latest).
-> What the Linux build has, and what it does not have yet, is in [docs/LINUX.md](docs/LINUX.md).
+> **This is the Linux fork of [THPSource2](https://github.com/afcurtis/THPSource2).** The native x86-64 Linux build started here, and upstream
+> took it in as of v0.9.3: upstream's own releases have a Linux package too. The `linux-native` branch follows upstream's `main` by merging it
+> in, and carries Linux fixes before upstream has them; this fork's `-linux.N` releases are built from it. For the Windows release, go to
+> [upstream](https://github.com/afcurtis/THPSource2/releases/latest). What the Linux build has, and what it does not have yet, is in
+> [docs/LINUX.md](docs/LINUX.md).
 
 <img src="docs/images/enhanced.jpg" alt="THPSource2 Enhanced: New York City in ultrawide, no fog, the skyline in full view">
 
@@ -19,8 +20,8 @@
 
 *New free camera control like later games in the series.*
 
-**[Download the latest Linux release](https://github.com/ellisgl/THPSource2/releases/latest)** · Linux, x86-64 (Ubuntu 26.04 or a distribution as
-recent: glibc 2.43, SDL 3.4, FFmpeg 8) · or build it from this branch
+**[Download the latest Linux release](https://github.com/ellisgl/THPSource2/releases/latest)** · Linux, x86-64 (glibc 2.39 or later: Ubuntu 24.04,
+Debian 13, Fedora 40, SteamOS 3.6, Arch and newer; SDL3 and FFmpeg come with it) · or build it from this branch
 
 > **No game files are included.** You need your own copy of the PC game. THPSource2 is a fan project, not affiliated with or endorsed by
 > Activision, Neversoft or Tony Hawk. Tony Hawk's Pro Skater is a trademark of Activision.
@@ -86,26 +87,25 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 
 ## Get playing
 
-**From a release.** The release is built on Ubuntu 26.04 and needs a system at least that recent: glibc 2.43, SDL 3.4 (`libSDL3.so.0`) and
-FFmpeg 8 (`libavcodec.so.62`, `libavformat.so.62`, `libavutil.so.60`; without them the game runs with no movies and no music), and OpenGL. On
-Ubuntu 26.04:
+**From a release.** Any x86-64 distribution with glibc 2.39 or later and an OpenGL 3.3 driver; SDL3 and FFmpeg are in the package, so nothing
+else needs installing (`curl` and `unzip`, for the texture upscaler, usually are already):
 
 ```bash
-sudo apt-get install -y libsdl3-0 libavcodec62 libavformat62 curl unzip
-tar -xzf thpsource2-linux-x86_64-*.tar.gz -C ~/Games   # makes ~/Games/thpsource2-linux-x86_64
+tar -xzf thpsource2-linux-x86_64.tar.gz -C ~/Games   # makes ~/Games/thpsource2-linux-x86_64
 ~/Games/thpsource2-linux-x86_64/THPSource2
 ```
 
-**From source**, for an older or different system (SDL 3.4 is the floor: Debian 13 and Ubuntu 25.x ship 3.2). On Ubuntu:
+**From source**, on any recent x86-64 Linux, with clang, lld, CMake, Ninja, make and `dpkg-deb` (everything else is pinned, and no root is needed after
+this):
 
 ```bash
-sudo apt-get install -y git cmake ninja-build g++ zlib1g-dev curl libsdl3-0 libavcodec62 libavformat62   # or your release's libavcodec/libavformat
+sudo apt-get install -y git python3 python3-venv clang lld cmake ninja-build make dpkg
 git clone -b linux-native https://github.com/ellisgl/THPSource2.git && cd THPSource2
-scripts/linux/fetch-headers.sh        # SDL3 and FFmpeg headers
-scripts/linux/fetch-imgui.sh          # Dear ImGui, for the launcher
-cmake -S src/linux -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/linux
-cmake --install build/linux --prefix ~/Games/THPSource2
+python3 -m venv .tools/venv && .tools/venv/bin/pip install -e ".[dev]"
+./tony.sh setup linux                      # once: the Ubuntu 24.04 sysroot, SDL3 and FFmpeg, about 5 minutes
+./tony.sh linux build
+./tony.sh release package --arch linux64   # build/release/thpsource2-linux-x86_64.tar.gz
+./tony.sh release install --arch linux64 --to ~/Games/THPSource2
 ```
 
 Then:
@@ -117,9 +117,8 @@ Then:
 The first run takes a moment to unpack your game files. After that, your settings and saves stay in the THPSource2 folder. Other
 distributions, and running the game without the launcher, are in [docs/LINUX.md](docs/LINUX.md).
 
-**Not on Linux yet:** the launcher cannot update itself: it tells you when this fork has a newer Linux release, and you download it (or pull
-this branch and build again), and the Debug mode's diagnostics and profiler
-(`OT_DIAG`, `OT_PROFILE`) are off. The texture upscaler needs a Vulkan driver.
+**Updates:** the launcher checks this fork's releases and updates itself from them, as the Windows launcher does from upstream's. **Not on Linux
+yet:** the Debug mode's diagnostics and profiler (`OT_DIAG`, `OT_PROFILE`). The texture upscaler needs a Vulkan driver.
 
 **Which copy of the game?** The PC version of Tony Hawk's Pro Skater 2: the Activision Value re-release, or the original 2000 release with its
 unprotected `THawk2.exe` (the copy-protected one on the original disc cannot be read). The player's guide, [docs/PLAYING.md](docs/PLAYING.md),
@@ -148,21 +147,21 @@ Windows belongs [upstream](https://github.com/afcurtis/THPSource2/issues/new?tem
 ## For developers
 
 THPSource2 is the game's code reconstructed function by function from the retail executable, on a portable platform layer (SDL3). The
-Linux build is `src/linux/CMakeLists.txt`, over the OS layer in `src/platform` (the Win32 calls of the shared sources, `dlopen`, `mmap`,
-case-insensitive file names); [docs/LINUX.md](docs/LINUX.md) says how it differs from the Windows build. Upstream's own build and tests,
-[docs/BUILDING.md](docs/BUILDING.md), [docs/DEVELOPING.md](docs/DEVELOPING.md) and [CONTRIBUTING.md](CONTRIBUTING.md), apply here too.
+Linux build is `src/linux/CMakeLists.txt` with the source list both builds share (`cmake/opentony_standalone_sources.cmake`), over the OS
+layer in `src/platform` (the Win32 calls of the shared sources, `dlopen`, `mmap`, case-insensitive file names); [docs/LINUX.md](docs/LINUX.md)
+says how it differs from the Windows build. Upstream's own build and tests, [docs/BUILDING.md](docs/BUILDING.md),
+[docs/DEVELOPING.md](docs/DEVELOPING.md) and [CONTRIBUTING.md](CONTRIBUTING.md), apply here too.
 
-After merging upstream's `main`, build `src/linux` before pushing: upstream adds Windows-only code (new sources in
-`src/hooks/kits/CMakeLists.txt` need adding to `src/linux/CMakeLists.txt` by hand), and only the Linux build shows it.
+Changes go to `linux-native` through pull requests (the `linux-build`, `ctest` and `pure-python` checks must pass). A fix to shared code also
+goes upstream, as a pull request from a branch of upstream's `main`.
 
 ## Credits
 
 - **[OpenTony](https://github.com/tritao/OpenTony)** by João Matos (tritao). THPSource2 is based on it and continues its work.
 - **PARTYMOD for THPS2** by PARTYMANX: the launcher's settings come from it.
 - **thps2-tools** by JayFoxRox, the **THPS2 Cumulative Patch** and **thps2-demo-decomp**: research and cross-checks.
-- **[@sxdot](https://github.com/sxdot)** ([sxdot/THPSource2](https://github.com/sxdot/THPSource2), another Linux port): the SDL audio fix that lets a sound
-  effect play to its end instead of being cut off when its voice is retired (`src/hal/sdl/sdl_audio.cpp`, from sxdot's commit
-  [058e512](https://github.com/sxdot/THPSource2/commit/058e512); upstream has taken it too, as of v0.9.2).
+- **[ellisgl](https://github.com/ellisgl/THPSource2)**: the native Linux port. **[sxdot](https://github.com/sxdot/THPSource2)**: the first Linux host
+  and the sound-effect fix both builds use (from sxdot's commit [058e512](https://github.com/sxdot/THPSource2/commit/058e512)).
 - **SDL3**, **Dear ImGui**, **FFmpeg**, **zlib** and **llvm-mingw**.
 
 The full credits are in [docs/DEVELOPING.md](docs/DEVELOPING.md#credits-in-full), and the licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
