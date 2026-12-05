@@ -6,6 +6,7 @@ name: Linux build
 
 on:
   push:
+    branches: [linux-native]   # a PR's branch is built by its pull_request run
   pull_request:
   workflow_dispatch:
 
