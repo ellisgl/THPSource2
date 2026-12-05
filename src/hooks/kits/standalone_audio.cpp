@@ -29,6 +29,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -292,13 +293,28 @@ bool device_up() { return retail<std::uint32_t>(kDevice) != 0; }
 // cars the voice stops and starts every frame: a rapidly repeating stutter (NYC, Philadelphia; PARTYMOD's README: "vehicle sounds constantly resetting").
 // OT_VEHICLE_SOUND_FIX=1 (the launcher's default) arbitrates the shared voice, PARTYMOD's way (sfx.c: only the nearest emitter moves the sound), without knowing the emitters: the
 // loudest call of a tick is the nearest emitter's (the levels come from the distance), so it alone is applied, and a silent call on a playing voice only mutes it and is carried out
-// when a whole tick went by with nobody in range. One-shots and a run without the variable keep retail's behaviour.
+// when a whole tick went by with nobody in range. A run without the variable keeps retail's behaviour.
+// Not only looping sounds: Philadelphia's buses share a one-shot (sound 82 of the level bank) that each bus keeps starting with its volume call. With a near bus and a far one, every
+// tick started it from its first sample at full volume and stopped it a moment later (the far bus's silence); the SDL mixer played whatever it caught in between, a loud buzz of the
+// sample's first milliseconds (12-05). The same arbitration keeps it playing at the near bus's level.
 struct SharedVoice {
     std::uint64_t stamp = ~0ull;   // the tick of the calls below
     std::int32_t best = -1;        // the loudest level asked for in that tick
     bool pending = false;          // the voice is muted and waits for a tick in which nobody wanted it
 };
 SharedVoice g_shared[kSlotCount];
+
+// A one-shot that its emitters keep starting is a loop the game rebuilt: Philadelphia's bus (slot 81 of the level bank, 1.168 s, 16-bit mono) is started by every volume call
+// the bus makes (one each tick) while it is in range, so retail plays it to its end and starts it again at the next call, 0 to 2 ticks (up to about 33 ms) later, each start from
+// its first sample: a steady stutter every 1.17 to 1.2 s (12-05, a quick start next to the buses: 70 to 72 ticks between starts). The clip's end joins its start smoothly (the
+// step across the seam, 1175, is within its own steps' range), as the PlayStation's looped sample did. OT_VEHICLE_SOUND_FIX loops the voice while the calls keep coming; a voice
+// whose calls stopped (no call for kKeptFrames frames, or the pause) is let play to its end, as retail would.
+struct KeptOneShot {
+    bool on = false;
+    std::uint32_t frame = 0;   // the frame counter at the last volume call
+};
+KeptOneShot g_kept[kSlotCount];
+constexpr std::uint32_t kKeptFrames = 4;
 
 bool vehicle_sound_fix() {
     static const bool on = [] {
@@ -348,8 +364,26 @@ std::int32_t volume_mb(std::uint32_t record, std::int32_t left, std::int32_t rig
     }
     return ftol(stored) - kVolumeFloor;
 }
+bool pan_fix() {
+    static const bool on = [] {
+        const char* value = std::getenv("OT_RETAIL_FIXES");
+        return value != nullptr && value[0] == '1';
+    }();
+    return on;
+}
+
 // the pan: the quieter side over the louder, scaled to +-10000 (0x004f30b7..0x004f30f1)
+// A retail mistake (OT_RETAIL_FIXES corrects it): DirectSound's pan is the quieter side's attenuation in millibels, and the ratio times 10000 is not that. Two nearly equal sides
+// (a ratio of 0.9) became -9000, the quieter side 90 dB down, so a sound in front of the skater was in one ear and flipped to the other as it crossed; a sound wholly on one side
+// (a ratio near 0) came out in the middle. The fix is the PlayStation's: the sides' levels are amplitudes, so the quieter one is 20 log10(ratio) dB down.
 std::int32_t pan_mb(std::int32_t left, std::int32_t right) {
+    if (pan_fix() && left != right) {
+        const std::int32_t quieter = (std::min)(left, right);
+        const std::int32_t louder = (std::max)(left, right);
+        const std::int32_t attenuation = quieter <= 0 ? 10000
+            : (std::min)(10000, static_cast<std::int32_t>(std::lround(-2000.0 * std::log10(static_cast<double>(quieter) / louder))));
+        return right < left ? -attenuation : attenuation;
+    }
     if (right < left) {
         return ftol(rounded(rounded(static_cast<long double>(right) / left) * constant(kConstPanLeft)));
     }
@@ -384,6 +418,7 @@ void stop_sound(std::uint32_t voice) {
         return;
     }
     g_shared[slot] = SharedVoice{};
+    g_kept[slot] = KeptOneShot{};
     for (Buffer& buffer : g_slots[slot].buffers) {
         if (buffer.exists) {
             stop(buffer);
@@ -406,6 +441,43 @@ void halt_sound(std::uint32_t slot) {
     }
 }
 
+// the kept one-shot's voice goes back to playing once: it ends where the clip ends
+void release_kept(std::uint32_t slot) {
+    g_kept[slot] = KeptOneShot{};
+    Buffer& buffer = g_slots[slot].buffers[0];
+    if (buffer.exists && buffer.looping && busy(buffer)) {
+        buffer.looping = false;
+        apply(g_slots[slot], buffer);
+    }
+}
+
+void release_stale_kept() {
+    const std::uint32_t frame = retail<std::uint32_t>(kFrameCounter);
+    for (std::uint32_t slot = 0; slot < kSlotCount; ++slot) {
+        if (g_kept[slot].on && frame - g_kept[slot].frame > kKeptFrames) {
+            release_kept(slot);
+        }
+    }
+}
+
+// after a volume call that started (or kept) a one-shot's first buffer: that buffer loops
+void keep_one_shot(std::uint32_t slot) {
+    const std::uint32_t record = record_of(slot);
+    if (record == 0 || retail<std::uint8_t>(record + 0x2c) != 0) {
+        return;   // a looping sound loops already
+    }
+    Buffer& buffer = g_slots[slot].buffers[0];
+    if (!buffer.exists || !busy(buffer)) {
+        return;
+    }
+    g_kept[slot].on = true;
+    g_kept[slot].frame = retail<std::uint32_t>(kFrameCounter);
+    if (!buffer.looping) {
+        buffer.looping = true;
+        apply(g_slots[slot], buffer);
+    }
+}
+
 // the part of Audio_StartVoice and Audio_PlaySound after the voice has its buffer: volume, pan, frequency, Play (0x004f2fc9..0x004f31f8). False when the volume was refused.
 bool start_buffer(std::uint32_t slot, std::uint32_t dup, std::int32_t left, std::int32_t right) {
     Slot& host = g_slots[slot];
@@ -423,7 +495,8 @@ bool start_buffer(std::uint32_t slot, std::uint32_t dup, std::int32_t left, std:
     buffer.pan_mb = pan_mb(left, right);
     buffer.frequency = frequency_of(record);
     apply(host, buffer);
-    play(host, buffer, (flags_of(slot) & 2) != 0);
+    // a one-shot the vehicle fix keeps looping stays looping through the start each volume call makes (see KeptOneShot)
+    play(host, buffer, (flags_of(slot) & 2) != 0 || (dup == 0 && g_kept[slot].on));
     if (retail<std::uint8_t>(record + 0x2c) != 0) {
         set_flags(slot, flags_of(slot) | 1u);
     }
@@ -453,6 +526,9 @@ void start_voice(std::uint32_t voice, std::int32_t left, std::int32_t right) {
 std::uint32_t play_sound(const Args& args) {
     if (args.size() < 3 || !device_up() || args[0] >= kIdCount) {
         return 0xffffffffu;
+    }
+    if (vehicle_sound_fix()) {
+        release_stale_kept();
     }
     const std::uint32_t record = retail<std::uint32_t>(kIdMap + 4 * args[0]);
     if (record == 0) {
@@ -509,9 +585,10 @@ std::uint32_t play_sound(const Args& args) {
 // True when the call must not reach the retail code (see "vehicles that share a sound"): a quieter call than the tick's loudest, or a silent one on a voice that is playing
 bool shared_voice_skips(std::uint32_t slot, std::uint32_t dup, std::int32_t left, std::int32_t right) {
     const std::uint32_t record = record_of(slot);
-    if (record == 0 || retail<std::uint8_t>(record + 0x2c) == 0) {
-        return false;   // a one-shot: nothing to keep playing
+    if (record == 0) {
+        return false;
     }
+    const bool looping = retail<std::uint8_t>(record + 0x2c) != 0;
     SharedVoice& shared = g_shared[slot];
     const std::uint64_t stamp = tick_stamp();
     if (shared.pending && shared.stamp != stamp) {
@@ -530,11 +607,13 @@ bool shared_voice_skips(std::uint32_t slot, std::uint32_t dup, std::int32_t left
         shared.pending = false;
         return false;
     }
-    if ((flags_of(slot) & 1) == 0) {
+    Buffer& buffer = g_slots[slot].buffers[dup];
+    // a looping sound's flag says it plays; a one-shot the emitters keep starting (Philadelphia's bus) has no flag: its buffer says it
+    const bool sounding = looping ? (flags_of(slot) & 1) != 0 : buffer.exists && busy(buffer);
+    if (!sounding) {
         return false;   // already stopped: retail's stop changes nothing
     }
     shared.pending = true;
-    Buffer& buffer = g_slots[slot].buffers[dup];
     if (buffer.exists) {
         buffer.volume_mb = OT_HAL_VOLUME_SILENT;
         apply(g_slots[slot], buffer);
@@ -553,6 +632,9 @@ void set_voice_volume(const Args& args) {
         return;
     }
     report("SetVoiceVolume", args[0], args[1], args[2]);
+    if (vehicle_sound_fix()) {
+        release_stale_kept();
+    }
     if (vehicle_sound_fix() && shared_voice_skips(slot, dup, static_cast<std::int32_t>(args[1]), static_cast<std::int32_t>(args[2]))) {
         return;
     }
@@ -579,6 +661,9 @@ void set_voice_volume(const Args& args) {
     buffer.volume_mb = volume;
     buffer.pan_mb = pan_mb(left, right);
     apply(host, buffer);
+    if (vehicle_sound_fix()) {
+        keep_one_shot(slot);
+    }
 }
 
 // 0x004f3690: the frequency comes from the record's pitch, which the sound front stores before it calls
@@ -617,6 +702,11 @@ std::uint32_t get_voice_frequency(const Args& args) {
 void pause_looping() {
     if (!device_up()) {
         return;
+    }
+    for (std::uint32_t slot = 0; slot < kSlotCount; ++slot) {
+        if (g_kept[slot].on) {
+            release_kept(slot);   // not a looping slot to the game: retail's one-shot plays on to its end through the pause
+        }
     }
     for (std::uint32_t slot = 0; slot < kSlotCount; ++slot) {
         if (retail<std::uint32_t>(slot_address(slot)) != 0 && (flags_of(slot) & 1) != 0) {
