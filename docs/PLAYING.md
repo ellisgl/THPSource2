@@ -10,6 +10,21 @@ THPSource2 contains no game data. You need your own copy of the PC "Tony Hawk's 
 Both play the same game: the levels, music and movies on the two discs are the same files, and THPSource2 reads the original release's tables and text at the
 places the re-release keeps them.
 
+> **On Linux** (this fork's x86-64 Linux release): this guide is upstream's, written for Windows, and everything in it works the same on Linux with these
+> differences.
+>
+> - The programs have no `.exe`: run `./THPSource2` (and `./THPSource2 --play`), and `Build/opentony` without the launcher. `Build` holds
+>   `opentony_standalone.so` and `opentony_spike_video.so`; SDL3 and FFmpeg are the system's (`libsdl3-0`, `libavcodec62`, `libavformat62`).
+> - Folders are written with `/`: `Data/Game`, `Logs/runs` and so on.
+> - **Updating:** the launcher tells you about a newer Linux release from [this fork](https://github.com/ellisgl/THPSource2/releases/latest), with
+>   **Release page** and **Dismiss**, but cannot install it: download the `.tar.gz` and extract it over this folder (your `Config`, `Data`, `Saves`,
+>   `Mods`, `Screenshots` and `Logs` are kept). The check uses the system's `curl`.
+> - **Reporting a problem:** the zip is made with `zip` or `bsdtar`, its folder opens in your file manager, and the form is
+>   [this fork's](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md).
+> - The texture upscaler needs `curl`, `unzip` and a Vulkan driver. Debug mode's diagnostics and profiler are off on Linux.
+>
+> More in [LINUX.md](LINUX.md).
+
 ## Start
 
 Run **THPSource2.exe**. It asks where your game files are (an installed game folder, the disc, or a disc image: `.iso`, `.bin`, `.img`), copies them

@@ -75,8 +75,8 @@ you can also keep the look you love and add what you want: a higher frame rate, 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/launcher-high-scores.png" alt="The launcher's Leaderboards page"></td>
-<td width="50%"><img src="docs/images/launcher-quick-start.png" alt="The launcher's Quick Start page"></td>
+<td width="50%"><img src="docs/images/launcher-high-scores.png" alt="The launcher's Leaderboard page, on its Combos board"></td>
+<td width="50%"><img src="docs/images/launcher-quick-start.png" alt="The launcher's home page: Play, Quick Start and the player and level settings"></td>
 </tr>
 <tr>
 <td><em>One high score board for every run you finish</em></td>
@@ -162,7 +162,7 @@ After merging upstream's `main`, build `src/linux` before pushing: upstream adds
 - **thps2-tools** by JayFoxRox, the **THPS2 Cumulative Patch** and **thps2-demo-decomp**: research and cross-checks.
 - **[@sxdot](https://github.com/sxdot)** ([sxdot/THPSource2](https://github.com/sxdot/THPSource2), another Linux port): the SDL audio fix that lets a sound
   effect play to its end instead of being cut off when its voice is retired (`src/hal/sdl/sdl_audio.cpp`, from sxdot's commit
-  [058e512](https://github.com/sxdot/THPSource2/commit/058e512)).
+  [058e512](https://github.com/sxdot/THPSource2/commit/058e512); upstream has taken it too, as of v0.9.2).
 - **SDL3**, **Dear ImGui**, **FFmpeg**, **zlib** and **llvm-mingw**.
 
 The full credits are in [docs/DEVELOPING.md](docs/DEVELOPING.md#credits-in-full), and the licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
