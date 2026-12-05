@@ -22,6 +22,8 @@ places the re-release keeps them.
 > - **Reporting a problem:** the zip is made with `zip` or `bsdtar`, its folder opens in your file manager, and the form is
 >   [this fork's](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md).
 > - The texture upscaler needs `curl`, `unzip` and a Vulkan driver. Debug mode's diagnostics and profiler are off on Linux.
+> - After a hang the run's folder has `hang.txt` in place of `hang.dmp`: every thread's state, and its stack when `gdb` (or elfutils'
+>   `eu-stack`) is installed. Paths in `build.txt` start with `~` for your home folder.
 >
 > More in [LINUX.md](LINUX.md).
 
