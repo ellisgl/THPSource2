@@ -1,0 +1,33 @@
+name: Linux build
+
+# The native x86-64 Linux build (src/linux, docs/LINUX.md) on the distribution the releases are built on. Upstream's merges add Windows-only code and new
+# kit sources that src/linux/CMakeLists.txt has to name by hand: only this build shows it. SDL3 and FFmpeg come from the distribution's -dev packages
+# (their headers; the programs load the libraries at run time).
+
+on:
+  push:
+    branches: [linux-native]   # a PR's branch is built by its pull_request run
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-build:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - name: Install build tools and headers
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git curl cmake ninja-build g++ zlib1g-dev \
+            libsdl3-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+      - uses: actions/checkout@v4
+      - name: Dear ImGui (pinned)
+        run: scripts/linux/fetch-imgui.sh
+      - name: Configure
+        run: cmake -S src/linux -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/linux -j"$(nproc)"
+      - name: Install
+        run: |
+          cmake --install build/linux --prefix "$RUNNER_TEMP/thpsource2"
+          ls -l "$RUNNER_TEMP/thpsource2" "$RUNNER_TEMP/thpsource2/Build"
