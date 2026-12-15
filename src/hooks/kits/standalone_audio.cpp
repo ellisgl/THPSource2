@@ -38,6 +38,7 @@
 #include <string>
 #include <vector>
 #include "guest_arena.hpp"
+#include "../../runtime/host_options.hpp"
 
 namespace opentony::kitdll {
 namespace {
@@ -92,6 +93,12 @@ constexpr std::int32_t kVolumeFloor = 0xb29;       // 2857: the volume is the sc
 bool log_calls() {
     static const bool on = std::getenv("OT_AUDIO_LOG") != nullptr;
     return on;
+}
+
+// the log's time stamp: milliseconds of the wall clock since the first logged call (about when the device opened: lines up with OT_AUDIO=disk's file)
+unsigned log_ms() {
+    static const ULONGLONG start = GetTickCount64();
+    return static_cast<unsigned>(GetTickCount64() - start);
 }
 
 // ---- a HAL audio service that makes no sound -------------------------------------------------------------------------------------
@@ -240,10 +247,10 @@ void hal_log(const char* what, std::uint32_t handle, const OtHalVoiceParams* par
         return;
     }
     if (params != nullptr) {
-        std::fprintf(stderr, "audio: hal %s %u volume %d pan %d frequency %u flags %u at %u\n", what, static_cast<unsigned>(handle), static_cast<int>(params->volume_mb),
+        std::fprintf(stderr, "audio: %u hal %s %u volume %d pan %d frequency %u flags %u at %u\n", log_ms(), what, static_cast<unsigned>(handle), static_cast<int>(params->volume_mb),
                      static_cast<int>(params->pan_mb), static_cast<unsigned>(params->frequency), static_cast<unsigned>(params->flags), static_cast<unsigned>(position));
     } else {
-        std::fprintf(stderr, "audio: hal %s %u\n", what, static_cast<unsigned>(handle));
+        std::fprintf(stderr, "audio: %u hal %s %u\n", log_ms(), what, static_cast<unsigned>(handle));
     }
     std::fflush(stderr);
 }
@@ -402,7 +409,7 @@ std::uint32_t frequency_of(std::uint32_t record) {
 
 void report(const char* what, std::uint32_t a = 0, std::uint32_t b = 0, std::uint32_t c = 0) {
     if (log_calls()) {
-        std::fprintf(stderr, "audio: %s(%u, %u, %u)\n", what, static_cast<unsigned>(a), static_cast<unsigned>(b), static_cast<unsigned>(c));
+        std::fprintf(stderr, "audio: %u %s(%u, %u, %u)\n", log_ms(), what, static_cast<unsigned>(a), static_cast<unsigned>(b), static_cast<unsigned>(c));
         std::fflush(stderr);
     }
 }
@@ -522,16 +529,27 @@ void start_voice(std::uint32_t voice, std::int32_t left, std::int32_t right) {
     start_buffer(slot, dup, left, right);
 }
 
+void drain_finished();
+
 // 0x004f2e20
 std::uint32_t play_sound(const Args& args) {
     if (args.size() < 3 || !device_up() || args[0] >= kIdCount) {
         return 0xffffffffu;
     }
+    drain_finished();
     if (vehicle_sound_fix()) {
         release_stale_kept();
     }
     const std::uint32_t record = retail<std::uint32_t>(kIdMap + 4 * args[0]);
     if (record == 0) {
+        return 0xffffffffu;
+    }
+    // (host) Arcade's home loading under its menu (host_options.hpp arcade_menu: the menu opens at the level's first frame of play): the level's start loops (the roll at
+    // 73500 Hz, sound 240 at 29400 Hz) played a frame or two and were cut by the menu's bank swap (standalone_options.cpp arcade_menu_music) or the held skater: a low
+    // burp ending in a click at every boot and every QUIT home (the person, 2026-12-13). No looping sound starts until the menu has been up 1 s (New York's
+    // start script plays loop 240 and kills it a few frames later: at 144 fps that lands after the menu opens; host_options.hpp arcade_loops_after); one-shots (the
+    // level's start sound) play as before. Under the menu the skater's own loops stay off (skater_sounds.cpp)
+    if ((runtime::host_options().arcade_menu || standalone_clock_micros() < runtime::host_options().arcade_loops_after) && retail<std::uint8_t>(record + 0x2c) != 0) {
         return 0xffffffffu;
     }
     const std::uint32_t slot = retail<std::uint32_t>(record + 0x30);
@@ -725,10 +743,64 @@ void resume_looping() {
     }
 }
 
+// (host) Arcade's menu swaps the front end bank in a level (standalone_options.cpp arcade_menu_music, host_options.hpp arcade_bank_swap): a one-shot of the bank closed
+// still playing (the level's start sound as the home opens) plays to its end on its own samples instead of being cut mid-sound (a click, the person 2026-12-13);
+// its sound is destroyed once it has ended. Loops stop as retail's free does
+struct Draining {
+    OtHalHandle sound = 0;
+    std::vector<OtHalHandle> voices;
+};
+std::vector<Draining> g_draining;
+
+void drain_finished() {
+    if (g_draining.empty()) {
+        return;
+    }
+    for (std::size_t index = 0; index < g_draining.size();) {
+        Draining& draining = g_draining[index];
+        const bool playing = std::any_of(draining.voices.begin(), draining.voices.end(), [](OtHalHandle voice) { return g_audio->voice_playing(voice) != 0; });
+        if (playing) {
+            ++index;
+            continue;
+        }
+        for (const OtHalHandle voice : draining.voices) {
+            g_audio->voice_stop(voice);
+        }
+        g_audio->sound_destroy(draining.sound);
+        g_draining.erase(g_draining.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+}
+
+// the slot's one-shots still playing are taken out of it (the slot's free then stops nothing of them); true when one was, and the sound is left to drain_finished
+bool keep_one_shots(std::uint32_t slot) {
+    Slot& host = g_slots[slot];
+    if (host.sound == 0) {
+        return false;
+    }
+    Draining draining;
+    draining.sound = host.sound;
+    for (Buffer& buffer : host.buffers) {
+        if (buffer.exists && buffer.voice != 0 && !buffer.looping && g_audio->voice_playing(buffer.voice) != 0) {
+            draining.voices.push_back(buffer.voice);
+            buffer.voice = 0;
+            buffer.cursor = 0;
+        }
+    }
+    if (draining.voices.empty()) {
+        return false;
+    }
+    g_draining.push_back(std::move(draining));
+    host.sound = 0;   // destroyed by drain_finished, not by the free
+    return true;
+}
+
 // 0x004f2da0
 void free_sound(std::uint32_t slot) {
     if (!device_up() || slot >= kSlotCount) {
         return;
+    }
+    if (runtime::host_options().arcade_bank_swap) {
+        keep_one_shots(slot);
     }
     stop_sound(slot);
     for (std::uint32_t dup = 0; dup < 8; ++dup) {
@@ -892,6 +964,24 @@ void audio_init() {
 
 }  // namespace
 
+// The level set's swap of banks first .. first + count - 1 (standalone_level_set.cpp): their sounds are freed while the table still names them (the game frees a level's
+// bank only as it leaves, after the swap: through the new set's entries, which never loaded, so the old sounds stayed and the 128 slots filled), and after the new
+// entries are written every one is marked not loaded (the THPS2 bytes put back carry the slots of the time they were kept)
+void audio_free_banks(int first, int count) {
+    for (int bank = first; bank < first + count; ++bank) {
+        free_sound_bank({static_cast<std::uint32_t>(bank)});
+    }
+}
+
+void audio_mark_banks_unloaded(int first, int count) {
+    for (int bank = first; bank < first + count; ++bank) {
+        std::uint32_t entry = kBanks + static_cast<std::uint32_t>(bank) * kBankSize;
+        for (std::uint32_t k = 0; k < kEntryCount && retail<std::int32_t>(entry) != -1; ++k, entry += kEntrySize) {
+            retail<std::uint32_t>(entry + 0x30) = 0xffffffffu;
+        }
+    }
+}
+
 bool has_audio_seam(std::uint32_t address) {
     for (const std::uint32_t known : {kAudioInit, kLoadSoundBank, kFreeSoundBank, kPlaySound, kSetVoiceVolume, kSetVoiceFrequency, kGetVoiceFrequency, kStopSound,
                                       kPauseLooping, kResumeLooping}) {
@@ -942,16 +1032,10 @@ bool call_audio_seam(std::uint32_t address, const std::vector<std::uint32_t>& ar
     }
 }
 
-// W7: the weather's sound plays on the same service (standalone_ambience.cpp)
-const OtHalAudioBackend* standalone_audio_backend() { return g_audio; }
-void register_ambience();
 
 }  // namespace opentony::kitdll
 
 // The HAL's audio service of the program (already initialised by the program, or null for no sound). Audio_Init (0x004f27c0) asks it to start.
 extern "C" __declspec(dllexport) void __cdecl ot_standalone_set_audio_hal(const OtHalAudioBackend* audio) {
     opentony::kitdll::g_audio = audio != nullptr ? audio : &opentony::kitdll::kSilent;
-    if (audio != nullptr) {
-        opentony::kitdll::register_ambience();   // W7: the weather's sound (standalone_ambience.cpp), heard only with the atmosphere on
-    }
 }

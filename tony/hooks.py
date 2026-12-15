@@ -15,6 +15,7 @@ import contextlib
 import dataclasses
 import datetime
 import functools
+import hashlib
 import json
 import os
 import re
@@ -202,24 +203,48 @@ def _objdump() -> str | None:
     return None
 
 
+DISASSEMBLY_CACHE = "build/objdump-cache"
+
+
+@functools.cache
+def _disassembly_dir(exe: Path, tool: str) -> Path:
+    """The cache folder of one executable as one objdump decodes it: `hooks verify` and its tests disassemble thousands of ranges of the
+    same retail bytes, one objdump process (about 15 ms) each. Deleting `build/objdump-cache/` is always safe."""
+
+    tool_stat = os.stat(os.path.realpath(tool))
+    digest = hashlib.sha256(exe.read_bytes())
+    digest.update(f"{os.path.realpath(tool)}:{tool_stat.st_size}:{tool_stat.st_mtime_ns}".encode())
+    return ROOT / DISASSEMBLY_CACHE / digest.hexdigest()[:24]
+
+
 def _disassemble(exe: Path, start: int, stop: int) -> list[tuple[int, str, str]]:
     tool = _objdump()
     if tool is None:
         raise HookError("llvm-objdump not found")
-    result = subprocess.run(
-        [tool, "-d", "--no-show-raw-insn", f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}", str(exe)],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
-    )
+    cached = _disassembly_dir(exe, tool) / f"{start:08x}-{stop:08x}.txt"
+    try:
+        text, returncode = cached.read_text(), 0
+    except OSError:
+        result = subprocess.run(
+            [tool, "-d", "--no-show-raw-insn", f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}", str(exe)],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        text, returncode = result.stdout, result.returncode
     rows = []
-    for line in result.stdout.splitlines():
+    for line in text.splitlines():
         match = re.match(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$", line)
         if match:
             rows.append((int(match.group(1), 16), match.group(2), match.group(3)))
-    if result.returncode != 0 or not rows:
-        raise HookError(f"could not disassemble 0x{start:08x}..0x{stop:08x}: {result.stdout.strip()[:200]}")
+    if returncode != 0 or not rows:
+        raise HookError(f"could not disassemble 0x{start:08x}..0x{stop:08x}: {text.strip()[:200]}")
+    if not cached.exists():
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        partial = cached.with_name(f"{cached.name}.{os.getpid()}")
+        partial.write_text(text)
+        os.replace(partial, cached)
     return rows
 
 
@@ -1450,7 +1475,15 @@ def hooks_sdk(_args) -> int:
 
 
 def hooks_build(args) -> int:
-    if str(getattr(args, "arch", "32")) == "64":
+    arch = str(getattr(args, "arch", "32"))
+    if arch == "both":
+        # the default: the 32-bit build the gates run in the retail process, then the x86-64 standalone players run, so neither is left stale
+        for one in ("32", "64"):
+            print(f"== tony hooks build --arch {one}")
+            if hooks_build(argparse.Namespace(**{**vars(args), "arch": one})) != 0:
+                return 1
+        return 0
+    if arch == "64":
         # 11b: the x86-64 standalone alone; the hooked build lives in the 32-bit retail process
         try:
             if not generate(check=True):
@@ -1528,7 +1561,7 @@ def smoke_session() -> bool:
                       "(open item: gates full in one go fails at smoke/session)")
             return True
         _keep_smoke_failure(session_scenarios.run_dir("smoke-boot-menu"), attempt)
-    print("FAIL every attempt: a hook that crashes the front end? Bisect with build/p51t/crashbis.py")
+    print("FAIL every attempt: a hook that crashes the front end? Bisect with scripts/play/port/crashbis.py")
     return False
 
 
@@ -1663,7 +1696,9 @@ def register(subparsers) -> None:
     p = sub.add_parser("build", help="cross-build opentony.dll and the dinput.dll proxy (clang-cl)")
     p.add_argument("--capture", action="store_true", help="also build the in-process capture recorder")
     p.add_argument("--clean", action="store_true", help="reconfigure from scratch")
-    p.add_argument("--arch", choices=("32", "64"), default="32", help="64: only the x86-64 standalone, into build/hooks/kits64 (milestone 11b)")
+    p.add_argument("--arch", choices=("both", "32", "64"), default="both",
+                   help="both (default); 32: the hooked build and the 32-bit standalone the gates run in the retail process; "
+                        "64: only the x86-64 standalone players run, into build/hooks/kits64")
     p.set_defaults(func=hooks_build)
     p = sub.add_parser("static-data", help="8b: write the git-ignored static-data image from the player's THawk2.exe (rejects any other build)")
     p.add_argument("--exe", help="the executable (default: executables.thps2_pc of re/config/binaries.yml)")

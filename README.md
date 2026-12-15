@@ -1,24 +1,28 @@
 # THPSource2 for Linux (x86-64)
 
+[![Latest Linux release](https://badgen.net/github/release/ellisgl/THPSource2)](https://github.com/ellisgl/THPSource2/releases/latest)
 [![Upstream: afcurtis/THPSource2](https://img.shields.io/badge/upstream-afcurtis%2FTHPSource2-lightgrey)](https://github.com/afcurtis/THPSource2)
-[![Licence: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20(x86--64)-blue)
 
 **A full decompilation of Tony Hawk's Pro Skater 2 rebuilt into a native modern game, built as native x86-64 Linux programs** [x32|PC|2000] → [x64|Linux]. Any resolution or aspect ratio, up to 240fps, unlimited draw distance, texture upscaling, new game modes and much more. Bring your own copy of the game.
 
 > **This is the Linux fork of [THPSource2](https://github.com/afcurtis/THPSource2).** The native x86-64 Linux build started here, and upstream
 > took it in as of v0.9.3: upstream's own releases have a Linux package too. The `linux-native` branch follows upstream's `main` by merging it
-> in, and carries Linux fixes before upstream has them; this fork's `-linux.N` releases are built from it. For the Windows release, go to
-> [upstream](https://github.com/afcurtis/THPSource2/releases/latest). What the Linux build has, and what it does not have yet, is in
-> [docs/LINUX.md](docs/LINUX.md).
+> in, and carries Linux fixes before upstream has them; this fork's `-linux.N` releases are built from it, and the launcher updates itself from
+> them. Fixes go upstream as pull requests. For Windows, go to [upstream](https://github.com/afcurtis/THPSource2/releases/latest). What the Linux
+> build has, and what it does not have yet, is in [docs/LINUX.md](docs/LINUX.md).
 
-<img src="docs/images/enhanced.jpg" alt="THPSource2 Enhanced: New York City in ultrawide, no fog, the skyline in full view">
-
-*Enhanced: 4K, 21:9, 120 fps, upscaled textures, unlimited draw distance, and scaled FOV and HUD.*
-
-<img src="docs/images/gameplay.gif" alt="New free camera control like later games in the series" width="640">
-
-*New free camera control like later games in the series.*
+<table>
+<tr>
+<td width="50%"><img src="docs/images/readme-2.gif" alt="THPSource2 gameplay clip 2"></td>
+<td width="50%"><img src="docs/images/readme-3.gif" alt="THPSource2 gameplay clip 3"></td>
+</tr>
+<tr>
+<td><img src="docs/images/readme-1.gif" alt="THPSource2 gameplay clip 1"></td>
+<td><img src="docs/images/readme-4.gif" alt="THPSource2 gameplay clip 4"></td>
+</tr>
+</table>
 
 **[Download the latest Linux release](https://github.com/ellisgl/THPSource2/releases/latest)** · Linux, x86-64 (glibc 2.39 or later: Ubuntu 24.04,
 Debian 13, Fedora 40, SteamOS 3.6, Arch and newer; SDL3 and FFmpeg come with it) · or build it from this branch
@@ -42,58 +46,80 @@ Debian 13, Fedora 40, SteamOS 3.6, Arch and newer; SDL3 and FFmpeg come with it)
 Both originals are presets in the launcher, so you can still play it exactly the way it was. Every setting can be tweaked, so
 you can also keep the look you love and add what you want: a higher frame rate, widescreen, a CRT filter, or anything in between.
 
-## What you get
+## Features
 
-- **Up to 240 fps, physics decoupled across the board.** Skating, timers and the world all run at the game's own speed, whatever the
-  frame rate.
-- **Unlimited draw distance.** No fog and no pop-in: the whole level is in view, all the time.
-- **Any resolution, any aspect ratio.** Widescreen and ultrawide with the field of view to match.
-- **It has never looked better.** Supersampling, anti-aliasing, ambient occlusion and anisotropic filtering.
-- **Textures in full colour.** The game's textures are 24-bit pictures that the original cut down to 15-bit colour. THPSource2 draws them
-  as they are, and can AI-upscale them from those 24-bit sources on your own PC with one button.
-- **Free camera.** Swing the camera round your skater with the second stick, like the later THPS games.
-- **Modern controllers, natively.** Xbox and other pads work with no setup; rebind every button and key in the launcher.
-- **Your own soundtrack**, with now-playing titles. Drop in `.bik` songs; RETHAWED music packs work as they come.
-- **New game modes.** Goals Speed Runs with a clock that counts up, Competitions on any level, and Free Skate or a Single Session as any
-  skater, independently of your career save but with centralised high scores.
-- **Split Screen.** Two players side by side on one PC: Free Skate, Trick Attack, Graffiti, Tag, Horse, and the new Combo Duel and Gap Hunt.
-- **Time of day and weather.** Any level at dawn, midday, sunset or night, or a Day to Night run that passes from morning to night. Clear, Overcast,
-  Rainy or Snowy, with the sound to match.
-- **Progress.** Every session is recorded: completion for each level and skater, records, your top tricks, gaps found and career goals.
-- **A high score board in the launcher**: scores, combos, speed-run times and competition medals, level by level.
-- **The HUD your way.** Scale it, hide it, or add the hidden grind balance meter and a new now playing music visual.
-- **Play it as intended.** Original PC and Original PSX presets + a curved CRT screen filter.
-- **Fully portable.** Your install becomes a native x86-64 Linux application in one folder: put it anywhere, and settings, saves and mods
-  stay with it.
-- **Handy hotkeys, all configurable.** Hold L3+R3 for one second to quit the game back to the launcher, F8 for a screenshot, Alt+Enter to
-  toggle full screen.
+### Graphics and performance
+
+- Up to 240 fps, with physics, timers and the world running at the original speed at any frame rate
+- Any resolution and aspect ratio, including widescreen and ultrawide
+- Unlimited draw distance: no fog, no pop-in
+- Supersampling, anti-aliasing, ambient occlusion and anisotropic filtering
+- Full-color textures: drawn from the 24-bit originals instead of the 15-bit versions the game used
+- One-button AI texture upscaling, run locally on your PC
+- Original PC and Original PSX presets, plus a curved CRT screen filter
+
+### Gameplay
+
+- Arcade Mode: straight into a level from an in-game menu; Career (two-minute goal runs that open the next level), Single Session, Free Skate, Goals Speed Run
+  and Competition on any level, everything unlocked,
+  a results screen with your rank, splits and initials, and in-game High Scores for every mode and level
+- Classic Mode: the original game, career and saves, with every new setting applied
+- THPS1's nine career levels, from your own THPS2 files: every one in Arcade Mode and Split Screen
+- Split Screen Multiplayer on one PC: Free Skate, Trick Attack, Graffiti, Tag, Horse, plus the new Combo Duel and Gap Hunt
+- Time of day: dawn, midday, sunset, night, or Day to Night
+- Weather: Clear, Overcast, Rainy or Snowy, with matching sound
+- Free camera on the right stick
+
+### Launcher
+
+- Progress tracking: completion per level and skater, records, top tricks, gaps found and career goals
+- Leaderboard: scores, combos, speed-run times and competition medals for each level
+- Native controller support (Xbox and others) with full button and key rebinding
+- Configurable hotkeys
+
+### Music
+
+- Custom soundtrack: drop in `.bik` songs; RETHAWED music packs work as-is
+- Now-playing titles with an optional music visualiser
+
+### Fixes to the original game
+
+- Stability: memory overflows that could crash the original in busy scenes are fixed
+- Accurate timers across every mode and level
+- Correct stereo positioning, matching the PlayStation version
+- Cleaner world audio, with level sound glitches fixed
+
+### Portable
+
+- Native 64-bit build for Windows and Linux (no Wine)
+- One self-contained folder: settings, saves and mods stay with it
 
 ## The launcher
 
-<img src="docs/images/launcher-graphics.png" alt="The THPSource2 launcher, Graphics tab" width="720">
-
-*Every graphics option in one place, with a tooltip for each, and presets to start from: Enhanced, PC or PSX.*
-
 <table>
 <tr>
-<td width="50%"><img src="docs/images/launcher-high-scores.png" alt="The launcher's Leaderboard page, on its Combos board"></td>
-<td width="50%"><img src="docs/images/launcher-quick-start.png" alt="The launcher's home page: Play, Quick Start and the player and level settings"></td>
+<td width="50%"><img src="docs/images/launcher-main.png" alt="The THPSource2 launcher's main page"></td>
+<td width="50%"><img src="docs/images/launcher-progress.png" alt="The launcher's Progress page"></td>
 </tr>
 <tr>
-<td><em>One high score board for every run you finish</em></td>
-<td><em>New game modes: straight into a Goals Speed Run, a Competition, a session or Free Skate on any level, as any skater.</em></td>
+<td><img src="docs/images/launcher-leaderboard.png" alt="The launcher's Leaderboard page"></td>
+<td><img src="docs/images/launcher-graphics-settings.png" alt="The launcher's Graphics settings"></td>
 </tr>
 </table>
 
 ## Get playing
 
-**From a release.** Any x86-64 distribution with glibc 2.39 or later and an OpenGL 3.3 driver; SDL3 and FFmpeg are in the package, so nothing
-else needs installing (`curl` and `unzip`, for the texture upscaler, usually are already):
+1. Download `thpsource2-linux-x86_64.tar.gz` from the [latest Linux release](https://github.com/ellisgl/THPSource2/releases/latest) and unpack it
+   anywhere: `tar -xzf thpsource2-linux-x86_64.tar.gz -C ~/Games` makes `~/Games/thpsource2-linux-x86_64`. Any x86-64 distribution with glibc
+   2.39 or later and an OpenGL 3.3 driver; SDL3 and FFmpeg are in the package.
+2. Run `THPSource2` in that folder, and drop your game onto the window (or **Choose a file...** / **Choose a folder...**): `THawk2.exe` in an
+   installed copy, a disc image (`.iso`, `.bin`, `.cue`), an installer, a `.zip` of any of these, or just the folder you downloaded them to: the
+   launcher looks through it and picks the best copy.
+3. Press **PLAY**.
 
-```bash
-tar -xzf thpsource2-linux-x86_64.tar.gz -C ~/Games   # makes ~/Games/thpsource2-linux-x86_64
-~/Games/thpsource2-linux-x86_64/THPSource2
-```
+**Updates:** the launcher checks this fork's releases and updates itself from them. **Not on Linux yet:** the Debug mode's diagnostics and
+profiler (`OT_DIAG`, `OT_PROFILE`). The texture upscaler needs `curl`, `unzip` and a Vulkan driver. On an Intel GPU the game draws through Mesa's
+zink, as [docs/LINUX.md](docs/LINUX.md) explains.
 
 **From source**, on any recent x86-64 Linux, with clang, lld, CMake, Ninja, make and `dpkg-deb` (everything else is pinned, and no root is needed after
 this):
@@ -108,41 +134,26 @@ python3 -m venv .tools/venv && .tools/venv/bin/pip install -e ".[dev]"
 ./tony.sh release install --arch linux64 --to ~/Games/THPSource2
 ```
 
-Then:
-
-1. Run `THPSource2` (the launcher) in the install folder and point it at your game: an installed copy, the disc, or a disc image (`.iso`,
-   `.bin`, `.img`).
-2. Press **PLAY**.
-
-The first run takes a moment to unpack your game files. After that, your settings and saves stay in the THPSource2 folder. Other
-distributions, and running the game without the launcher, are in [docs/LINUX.md](docs/LINUX.md).
-
-**Updates:** the launcher checks this fork's releases and updates itself from them, as the Windows launcher does from upstream's. **Not on Linux
-yet:** the Debug mode's diagnostics and profiler (`OT_DIAG`, `OT_PROFILE`). The texture upscaler needs a Vulkan driver.
-
-**Which copy of the game?** The PC version of Tony Hawk's Pro Skater 2: the Activision Value re-release, or the original 2000 release with its
-unprotected `THawk2.exe` (the copy-protected one on the original disc cannot be read). The player's guide, [docs/PLAYING.md](docs/PLAYING.md),
-has the details.
+**Which copy of the game?** The English PC version of Tony Hawk's Pro Skater 2: the Activision Value re-release or the original 2000 release, as an
+installed game, a disc, a disc image or a download of either. The German and Korean releases are not supported yet. The player's guide,
+[docs/PLAYING.md](docs/PLAYING.md), has the details.
 
 ## Coming soon
 
 - **Network Play**: two players on two PCs, over LAN and then the internet
-- **Split Screen on the full levels**, in place of the game's cut-down two-player versions
 - **Trophies**
 - **More levels**, and **custom levels**
 - **Later-series mechanics**, such as keeping a combo going through a revert
 - **Android build**
-- **Tougher competitions**
-- **An in-game mod menu**
 
-## Something wrong?
+## Something wrong? or a good idea?
 
-If the game crashes, the launcher's **Report on GitHub** button zips the logs (with `zip` or `bsdtar`) and opens the bug report form: drag the
-zip in. Nothing is sent for you. The logs are in `Logs/runs` in the THPSource2 folder. By default the last two runs and the last three crashes
-are kept; turn on System > Debug logging to keep up to 100.
-
-The button opens [this fork's bug report form](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md). A problem that also happens on
+If the game crashes, the launcher's **Report on GitHub** button zips the logs (with `zip` or `bsdtar`) and opens
+[this fork's bug report form](https://github.com/ellisgl/THPSource2/issues/new?template=bug.md): drag the zip in. Nothing is sent for you. The logs
+are in `Logs/runs` in the THPSource2 folder; by default the last two runs and the last three crashes are kept. A problem that also happens on
 Windows belongs [upstream](https://github.com/afcurtis/THPSource2/issues/new?template=bug.md), with the same zip.
+
+Ideas and suggestions for the game are welcome in upstream's [Discussions](https://github.com/afcurtis/THPSource2/discussions).
 
 ## For developers
 
@@ -158,15 +169,15 @@ goes upstream, as a pull request from a branch of upstream's `main`.
 ## Credits
 
 - **[OpenTony](https://github.com/tritao/OpenTony)** by João Matos (tritao). THPSource2 is based on it and continues its work.
-- **PARTYMOD for THPS2** by PARTYMANX: the launcher's settings come from it.
+- **PARTYMOD for THPS2** by PARTYMANX: the launcher's settings, and the THPS1 levels' data, come from it.
 - **thps2-tools** by JayFoxRox, the **THPS2 Cumulative Patch** and **thps2-demo-decomp**: research and cross-checks.
 - **[ellisgl](https://github.com/ellisgl/THPSource2)**: the native Linux port. **[sxdot](https://github.com/sxdot/THPSource2)**: the first Linux host
   and the sound-effect fix both builds use (from sxdot's commit [058e512](https://github.com/sxdot/THPSource2/commit/058e512)).
 - **SDL3**, **Dear ImGui**, **FFmpeg**, **zlib** and **llvm-mingw**.
 
-The full credits are in [docs/DEVELOPING.md](docs/DEVELOPING.md#credits-in-full), and the licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The full credits are in [docs/DEVELOPING.md](docs/DEVELOPING.md#credits-in-full), and the licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Licence
+## License
 
-THPSource2's own code is MIT ([LICENSE](LICENSE)). The licence covers this repository's code only. It gives no right to the game, its data
+THPSource2's own code is MIT ([LICENSE](LICENSE)). The license covers this repository's code only. It gives no right to the game, its data
 or its trademarks.

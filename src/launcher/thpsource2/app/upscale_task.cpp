@@ -64,7 +64,7 @@ bool download_all(const opentony::layout::Layout& where, const upscale::Options&
 #endif
     for (const us::Fetch& fetch : plan) {
         if (progress.cancel) {
-            error = "Cancelled. Start continues where it stopped.";
+            error = "Canceled. Start continues where it stopped.";
             return false;
         }
         log("download: " + fetch.what + ", " + megabytes(fetch.size) + " from " + fetch.url);
@@ -147,18 +147,28 @@ bool run_census(const opentony::layout::Layout& where, const fs::path& game, int
         std::ofstream(empty, std::ios::binary).flush();
     }
     const std::span<const us::CensusRun> recipe = us::census();
+    // a census finished with an older recipe (census.done holds the hash of its runs, the first runs of this one): its textures are in the dump, only the runs
+    // added since go (THPS1's levels for a player who upscaled before 2026-12-13)
+    const std::size_t covered = us::census_runs_done(dump);
+    if (covered > 0) {
+        log("census: " + std::to_string(covered) + " runs done by an earlier scan, " + std::to_string(recipe.size() - covered) + " new");
+    }
     std::vector<CensusJob> todo;
     std::vector<fs::path> run_dirs;
-    for (const us::CensusRun& run : recipe) {
+    for (std::size_t k = 0; k < recipe.size(); ++k) {
+        const us::CensusRun& run = recipe[k];
+        if (k < covered) {
+            continue;
+        }
         run_dirs.push_back(runs_root / run.name);
         if (!fs::is_regular_file(runs_root / run.name / "done.txt", ec)) {
             todo.push_back({&run});
         }
     }
     progress.phase = 2;
-    progress.total = recipe.size();
-    progress.done = recipe.size() - todo.size();
-    log("census: " + std::to_string(recipe.size()) + " runs, " + std::to_string(recipe.size() - todo.size()) + " done already, " + std::to_string(todo.size()) +
+    progress.total = recipe.size() - covered;
+    progress.done = run_dirs.size() - todo.size();
+    log("census: " + std::to_string(run_dirs.size()) + " runs, " + std::to_string(run_dirs.size() - todo.size()) + " done already, " + std::to_string(todo.size()) +
         " to run, " + std::to_string(jobs) + " at a time, no window");
     std::mutex mutex;
     std::size_t next = 0;
@@ -229,7 +239,7 @@ bool run_census(const opentony::layout::Layout& where, const fs::path& game, int
         t.join();
     }
     if (progress.cancel) {
-        error = "Cancelled. The textures found so far are kept; Start continues where it stopped.";
+        error = "Canceled. The textures found so far are kept; Start continues where it stopped.";
         return false;
     }
     std::string merge_error;
@@ -401,7 +411,7 @@ bool run_upscale_task(const opentony::layout::Layout& where, const fs::path& gam
     }
     const int seconds = static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     if (report.cancelled) {
-        error = "Cancelled. The textures upscaled so far are kept; Start continues where it stopped.";
+        error = "Canceled. The textures upscaled so far are kept; Start continues where it stopped.";
         say("stopped: " + error);
         return false;
     }

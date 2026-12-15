@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a retail model-submission trace NDJSON (Phase 4.6 probe build/p46/render_trace.py:
+"""Turn a retail model-submission trace NDJSON (Phase 4.6 probe render_trace.py (lost; scripts/play/capture/*_trace.py are the pattern):
 M3D_SubmitModelState 0x004d14d0 and the polygon functions under it) into the compact text
 fixture consumed by src/trg/render_model_retail_trace_test.cpp.
 
@@ -67,7 +67,7 @@ def image_prefix(hexstr):
 
 
 def main(trace_path, out_path, limit=None):
-    rows = [json.loads(line) for line in open(trace_path)]
+    rows = [json.loads(line) for line in Path(trace_path).read_text().splitlines(keepends=True)]
     lines = ["# retail model submission trace (Phase 4.6); see scripts/make_render_trace_fixture.py"]
     counts = {"submits": 0, "polygons": 0, "near": 0, "events": 0}
     for row in rows:

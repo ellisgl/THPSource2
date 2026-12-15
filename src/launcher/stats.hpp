@@ -217,6 +217,9 @@ inline std::string format_visit(const Visit& v) {
     return text;
 }
 
+// THPS2's Downhill Jam (10), Skatepark Chicago (11) and Warehouse (12) are THPS1's levels: the Progress pages count their visits as THPS1's (scores.hpp as_thps1)
+inline constexpr int progress_level(int level) { return opentony::scores::as_thps1(level); }
+
 // One `visit` line as a visit (its tricks and records empty); nothing when it cannot be read. The id, the level and the seconds must be there and valid.
 inline std::optional<Visit> parse_visit_line(const std::vector<std::string_view>& f) {
     if (f.size() < 10 || f[0] != "visit") {
@@ -225,15 +228,15 @@ inline std::optional<Visit> parse_visit_line(const std::vector<std::string_view>
     const auto id = detail::number(f[1]);
     const auto level = detail::number(f[4]);
     const auto millis = detail::seconds_to_millis(f[9]);
-    if (!id || *id < 0 || !level || *level < 0 || *level >= kLevelCount || !millis || f[3].empty()) {
+    if (!id || *id < 0 || !level || *level < 0 || *level >= opentony::scores::kBoardLevelCount || !millis || f[3].empty()) {   // THPS1's levels 14..22
         return std::nullopt;
     }
     Visit v;
     v.id = *id;
     v.date = std::string(f[2]);
     v.mode = std::string(f[3]);
-    v.level = static_cast<int>(*level);
-    v.level_name = f[5].empty() ? opentony::scores::level_name(v.level) : opentony::scores::current_level_name(f[5]);
+    v.level = progress_level(static_cast<int>(*level));
+    v.level_name = f[5].empty() || opentony::scores::is_thps1(v.level) ? opentony::scores::level_name(v.level) : opentony::scores::current_level_name(f[5]);
     const auto skater = detail::number(f[6]);
     v.skater = skater && *skater >= 0 && *skater < 1000 ? static_cast<int>(*skater) : -1;
     v.skater_name = f[7].empty() ? opentony::scores::skater_name(v.skater) : opentony::scores::current_skater_name(f[7]);
@@ -839,7 +842,7 @@ inline std::vector<GapFound> gaps_found(const std::vector<Visit>& visits) {
 
 // The gaps a level has: the retail gap checklist's (the table at 0x00541990, its entries in each level's id range, the level record's +0xb0..+0xb4), counted by name
 // as gaps_found counts them (Skatepark Heaven lists one name twice). Downhill Jam, the Skate Park and the Warehouse have no list of their own (their range is the Hangar's):
-// 0: no gaps, so the launcher shows none for them. scripts/play/stats/gap_totals.py reads them out of a static image.
+// 0: no gaps, so the launcher shows none for them. scripts/play/retail/gap_totals.py reads them out of a static image.
 inline constexpr int kLevelGapTotals[13] = {21, 43, 33, 41, 41, 36, 41, 31, 9, 70, 0, 0, 0};
 inline int level_gap_total(int level) { return level >= 0 && level < 13 ? kLevelGapTotals[level] : 0; }
 
@@ -1541,10 +1544,13 @@ inline void add_place(Place& p, const Visit& v) {
 }
 }  // namespace detail
 
-// Every level in the game's order (0..12), visited or not, and the custom park (13) once it has a visit
+// Every level in the game's order (0..12), visited or not, and the custom park (13) and THPS1's levels (14..22, plans thps1.md) once they have a visit
+// The level cards in order: THPS2's eight, its bonus levels (Chopper Drop, Skatepark Heaven), THPS1's nine (Downhill Jam, Skate Park and Warehouse
+// among them, progress_level), the custom park once visited
+inline constexpr int kProgressLevels[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22, 13};
 inline std::vector<Place> level_places(const std::vector<Visit>& visits) {
     std::vector<Place> out;
-    for (int level = 0; level < kLevelCount; ++level) {
+    for (const int level : kProgressLevels) {
         Place p;
         p.id = level;
         p.name = opentony::scores::level_name(level);
@@ -2219,7 +2225,7 @@ inline std::vector<GoalTime> goal_times(const std::vector<Visit>& visits) {
     return out;
 }
 
-// A level's career goals as the level table words them (0x0053c1f8 + level x 0x1ac + 0xb8 + goal x 0x18, +0x10; scripts/play/stats/goal_names.py reads them
+// A level's career goals as the level table words them (0x0053c1f8 + level x 0x1ac + 0xb8 + goal x 0x18, +0x10; scripts/play/retail/goal_names.py reads them
 // out of a static image). Only the five goal levels: the contests (Marseille, Skate Street, the Bullring) give medals, Chopper Drop and Skatepark Heaven have no
 // rows, and Downhill Jam, the Skate Park and the Warehouse carry copies of the Hangar's that no career reaches.
 inline constexpr int kGoalsALevel = 10;

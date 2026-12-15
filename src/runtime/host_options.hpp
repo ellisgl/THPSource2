@@ -19,12 +19,24 @@ struct HostOptions {
     // The main menu wheel's Multiplayer entry (row 0, answer 0x27, the network lobby) is dimmed and answers with the error sound: retail's own state for it with no second
     // pad (MainMenu::poll_to, wheel_update). The network game does not work; the launcher has the Split Screen.
     bool disable_multiplayer = false;
-    int default_camera = 0;       // the in-level camera the game starts each level on: 0 its first position, 1 the second (the one the pad's view toggle switches to)
+    bool disable_display = false;   // Options > Display Options (trick tips, score display) is greyed and answers with the error sound: the launcher's HUD options have them
+    // The cameras the view toggle goes round: 2, the game's close and far; 5 (OT_CAMERA_VIEWS), those and three more framings (core_display.cpp, kExtraCameras).
+    int camera_views = 2;
+    // The camera drawn this frame, 1..camera_views (0: none, a menu or split screen), set by the level's viewport set-up (core_display.cpp) and read and cleared
+    // by the video layer's Debug mode counter (standalone_options.cpp ot_standalone_camera_shown)
+    int camera_shown = 0;
+    int default_camera = 0;       // the in-level camera the game starts each level on: 0 its first position, 1 the second (the one the pad's view toggle switches to), 2..4 the extra ones
+    // Remember last used camera (OT_REMEMBER_CAMERA): told the camera the player chose with the view button in single-screen play (camera_choice.hpp chosen, which
+    // also makes it default_camera); the host writes it for the launcher's next launch. Null: the game's own, each level on default_camera
+    void (*camera_chosen)(int camera) = nullptr;
     // What the host asks of the level in play, answered by the front end's update (FrontScreens::update) at its next frame; the game's own behaviour with none:
     //   1 pause: puts up the pause menu as the Start button does (the window lost its focus)
     //   2 retry: pause, then take the pause menu's Retry choice on its first frame (the retry hotkey), so the pause set-up and tear-down are retail's own
     //   3 retry, menu up (set by the update itself)
     int request = 0;
+    // The next-track hotkey (standalone_platform.cpp, A3b): the front end's update moves the music on as the sound page's track line does (0x004abcb0 with 1) at its
+    // next frame in a level, whatever is up
+    bool next_track = false;
     // The launcher's quick start (OT_QUICK_START): the player is kept out of anything that writes the save file or leads back to the shell. The end-of-run menu's Update
     // save file, Save Career and Spend Some Cash lines and the replay menus' Save Replay are greyed (CMenu's own "cannot be chosen", the cursor passes over them), the
     // career's "Save Career?" questions after an unlock message are answered No without being asked, and the pause menu has a Quit line: Quit there or on the end-of-run
@@ -37,6 +49,102 @@ struct HostOptions {
     // (the shell's level select, which the host passes over as at the start, answering that level with everything else the launcher set: mode, skater, tricks, weather).
     std::uint32_t quick_levels = 0;
     int quick_next_level = -1;
+    // Arcade Mode (OT_ARCADE, plans ArcadeMode.md): a quick start whose home is an in-level menu (FrontScreens status kStatusArcade) over the level, the skater idling
+    // under it. arcade_menu asks for that menu at the next frame of play (FrontScreens::update, case 0); the host sets it at the boot. Off: the game is the quick start.
+    bool arcade = false;
+    bool arcade_menu = false;
+    bool arcade_release = false;   // the menu closed into play: the skater's pad stays cleared until every button is let go (the choosing press is not an ollie)
+    // The skater sees no pad while an Arcade menu is up (or arcade_release): CoreKit::game_input_update copies both players' blocks here and clears them, and the
+    // front end's update puts the copy back for its own read only (FrontScreens::update). arcade_pad_kept: the copy is this frame's
+    static constexpr std::uint32_t kArcadePadBytes = 2 * 0x16c;
+    std::uint8_t arcade_pad[kArcadePadBytes] = {};
+    bool arcade_pad_kept = false;
+    // The run Arcade plays (0 free skate, 1 single session, 2 goals speed run, 3 competition; standalone_options.cpp QuickMode) and the mode its next level select
+    // takes (-1 the same): the level list sets quick_next_mode with quick_next_level
+    int arcade_mode = 0;
+    int quick_next_mode = -1;
+    // The menu camera (standalone_options.cpp arcade_each_poll): the picture's centre moved right by this share of half its width, in percent, so the skater stands
+    // beside the menu (RenderKit::view_matrices adds it to the GTE's x offset); 0 the game's
+    int view_shift_percent = 0;
+    // The skater's turn under an Arcade menu (A3b), 12-bit (0x1000 a turn) about its up axis: facing the camera, a little to its own left. Only the model drawn turns
+    // (CoreKit::game_display); the facing the physics and the camera read is held as it was, so the camera keeps its shot
+    static constexpr int kArcadeTurn = 0x800 - 0x140;
+    // The menu's view is up (standalone_options.cpp arcade_each_poll): the Arcade menu, or a level list opened from it; not CHANGE LEVEL's list from a run, which
+    // keeps the run's camera and skater as paused
+    bool arcade_menu_view = false;
+    // CHANGE LEVEL's modes list (A10, the main menu's status 0x41 with the mode lines alone) is up: like its level list, it keeps the run's camera and skater
+    bool arcade_modes_list = false;
+    // Arcade's home (A3b): New York with the main menu, at the boot and after ARCADE MENU (which reloads it). The sky there is clear at the PC clock's hour; a run takes
+    // the launcher's time and weather (standalone_options.cpp arcade_each_poll). A level list's choice ends it
+    bool arcade_home = false;
+    // Arcade's menu music (standalone_options.cpp arcade_menu_music; off with OT_ARCADE_MENU_SOUNDTRACK): a song the home's load starts is paused at once
+    // (AudioGame::redbook_play), so the loading screen stays quiet until the menu's own music plays
+    bool arcade_hold_music = false;
+    // Set by arcade_menu_music around its front end bank swap: a one-shot of the bank closed that is still playing plays to its end (standalone_audio.cpp keep_one_shots)
+    bool arcade_bank_swap = false;
+    // Arcade's home: no looping sound starts before this time (standalone_clock_micros), set to 1 s after the menu's view comes up (standalone_options.cpp
+    // arcade_each_poll; standalone_audio.cpp play_sound). New York's start script plays loop 240 and kills it a few frames later, which at a high frame rate lands just
+    // after the menu opens: a low burp in the quiet home
+    std::uint64_t arcade_loops_after = 0;
+    // A level list's TO BEAT line (mode as arcade_mode, level 0..12): the host reads its score file; null, no line
+    std::string (*arcade_to_beat)(int mode, int level) = nullptr;
+    // Arcade's Settings (A4; standalone_options.cpp, kits/arcade_settings.hpp): the menu's row `row` (0 the first shown) after a step of `direction` (-1, 0, +1) of it;
+    // empty past the last row. Null: no Settings (the line stays greyed). arcade_settings_close writes THPSource2.ini when a value changed. The values apply from the
+    // next level that loads, never to the level on screen.
+    std::string (*arcade_setting)(int row, int direction) = nullptr;
+    bool (*arcade_setting_off)(int row) = nullptr;   // a greyed row (STYLE for a one-style skater): in place, skipped
+    void (*arcade_settings_close)() = nullptr;
+    // A level list's pick (A4): the Settings' RANDOM rows drawn for it; true when its skater, style, time or weather differ from the level loaded, so even the same
+    // level and mode load again (no Retry in place)
+    bool (*arcade_pick)() = nullptr;
+    // CAREER (A11; standalone_challenge.cpp, kits/arcade_career.hpp): a level's state in its chain, 0 locked, 1 open, 2 complete (every goal got). Null (the 32-bit
+    // build): no CAREER line
+    int (*arcade_career_state)(int level) = nullptr;
+    // Settings' live home (2026-12-11): the time and weather show at once (the host's arcade_setting); a new skater or style needs the home reloaded:
+    // arcade_settings_skater is true while the one chosen is not the one on screen. arcade_reopen_settings: the reload's first frame opens Settings on that
+    // row (-1 the main menu; with arcade_reopen_main, the main menu on SETTINGS). arcade_open_levels: a goal screen's Back in Arcade: home at the level's
+    // first frame (QUIT's trip, FrontScreens::arcade_line_go)
+    bool (*arcade_settings_skater)() = nullptr;
+    // Back from Settings with the skater or style not applied (the APPLY row, 2026-12-12): the one on screen chosen again
+    void (*arcade_settings_discard)() = nullptr;
+    int arcade_reopen_settings = -1;
+    bool arcade_reopen_main = false;
+    int arcade_home_list = -1;   // the mode whose level list the home opens in after a level (the end menu's CHANGE LEVEL, FrontScreens::arcade_line_go); -1: the Arcade menu on CAREER
+    bool arcade_open_levels = false;
+    // Arcade's results screen and free skate card (A6; standalone_scores.cpp, kits/arcade_results.hpp). arcade_results_open: a finished run's results are waiting
+    // (the host held it), and the screen is built; the front end asks at the end-of-run and heat menus. arcade_card_open: a free skate's card for the visit (30 s or
+    // more skated). arcade_results_lines: the screen's text this frame, in the 512 x 240 menu space. arcade_results_input: letter steps (up and down), cursor steps
+    // (left and right) and a select or back; true when the screen is done (the run is written, with the initials chosen). Null (the 32-bit build, every gate):
+    // retail's statistics screen.
+    struct ArcadeText {
+        std::string text;
+        std::int32_t x = 0x100;
+        std::int32_t y = 0;
+        std::uint32_t scale = 0x100;
+        std::uint8_t r = 0x7a, g = 0x7a, b = 0x7a;
+        std::uint8_t justify = 0;
+        bool pulse = false;
+        bool grow = false;   // its size pulses (the results screen's initials entry: the letter under the cursor)
+    };
+    bool (*arcade_results_open)() = nullptr;
+    bool (*arcade_card_open)() = nullptr;
+    void (*arcade_results_lines)(std::vector<ArcadeText>& out) = nullptr;
+    bool (*arcade_results_input)(int letter, int cursor, bool done) = nullptr;
+    // In-game High Scores (A8; standalone_scores.cpp, kits/arcade_results.hpp board_view): the lines of `mode`'s Top 10 on `level`, the level `index` of `count` in the
+    // mode's list. Null (no score file, the 32-bit build): HIGH SCORES stays greyed
+    void (*arcade_board_lines)(int mode, int level, int index, int count, std::vector<ArcadeText>& out) = nullptr;
+    // The pointer for the in-level menus (FrontScreens::menu_mouse), filled by the host's poll in Arcade Mode: where it is on the 512 x 240 menu layer, whether it moved, and
+    // the presses since the last frame (the front end clears them as it reads them; back is a right click or Esc). seen is false until the mouse is used, and while a pad was last used.
+    struct MenuMouse {
+        bool seen = false;
+        bool moved = false;
+        std::int32_t x = 0;
+        std::int32_t y = 0;
+        bool click = false;
+        bool back = false;
+        std::int32_t wheel = 0;
+    };
+    MenuMouse menu_mouse;
     // The launcher's Split Screen (OT_SPLIT_SCREEN; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The game's split screen is
     // switched off by CoreKit::display, which writes layout 0 to the viewport word every frame; with split_screen it keeps the word LaunchGame set (never one it did not:
     // Horse's one view has a single skater, and a second view of a null player faults). LaunchGame sets split_layout (1 side by side, 2 top / bottom) where retail sets 1.
@@ -45,6 +153,24 @@ struct HostOptions {
     // to the end-of-run menu (Retry plays again, Quit goes back to the launcher) instead of the shell, and the end menu's Main Menu is greyed.
     // The level's music plays as in a single session (CoreKit::game_level_loop and game_display; retail stops it in modes 5..9).
     bool split_screen = false;
+    // E2, distance haze (enhancedgraphics.md; OT_HAZE, the launcher's Graphical Enhancements): 1..100 percent of the tuned strength, 0 off. On, DrawKit hands the video an
+    // OtHalLook once a view (look_scene); off, nothing is worked out or called.
+    int haze = 0;
+    // E3, film grain and vignette (OT_FILM_GRAIN, OT_VIGNETTE; drawn by the video): either on, DrawKit sends the look as for the haze, so the video knows a level is in view
+    bool lens = false;
+    // Enhanced Night lights (OT_NIGHT_LIGHTS=0 turns them off; the launcher's Graphical Enhancements): with a chosen hour the lit textures (W4) come on at night and throw
+    // light on what is near them. Off: the atmosphere's look leaves look.lit zero, the game's own lights under the hour's grade.
+    bool night_lights = true;
+    // E7, ambient effects (OT_AMBIENT_FX, the launcher's Graphical Enhancements): 1..100 percent of the most motes, 0 off. On, DrawKit keeps the scene's additive world draws
+    // as light beams and draws dust in them (particles.hpp) in the indoor levels; off, nothing is kept or drawn.
+    int ambient = 0;
+    // A two-player game plays the level as one player does (WorldKit, world_trig.cpp): the one-player autoexec (type 4: the full objects and vehicles) instead of the
+    // two-player one (type 15), the one-player start (its full geometry, fog and visibility boxes) instead of the two-player restart (SetRestart2 0xb2 and its `<Level>_2`
+    // geometry with nearer fog), player two at the level's second-player marker when it is beside that start (otherwise a step ahead of player one, retail's fallback),
+    // and Horse's home restarts load the one-player start's files instead of their `_2` / `_H` ones. retail_two_player_levels (OT_RETAIL_2P_LEVELS=1, not in the
+    // launcher: for comparisons) keeps retail's cut-down two-player levels. Retail by default (the retail-call tests, the hooks in the retail program); the standalone
+    // clears it at its boot unless that variable is set.
+    bool retail_two_player_levels = true;
     int split_layout = 1;
     std::uint32_t split_time = 0;
     std::string split_word;
@@ -67,6 +193,12 @@ struct HostOptions {
     // 0x029da3a4 set: retail's own mode of the clock, standalone_options.cpp writes both every poll). Panel::display_holding draws it without the last-ten-seconds flash
     // and beep, which retail's count-up keeps from the countdown and which would sound in the run's first ten seconds.
     bool speed_run = false;
+    // The level set in play (OT_LEVEL_SET, plans thps1.md; level_set.hpp): 0 THPS2's own table; 1 THPS1's nine career levels as rows 0..8 (PARTYMOD's rows, gaps and
+    // sound banks written by the host, standalone_level_set.cpp), with the engine's "first-game level" behaviours (retail's rows 10..12) on those rows. Only the host
+    // sets it, and only with the data written; 0 in every gate and scenario.
+    int level_set = 0;
+    // Arcade's level lists offer THPS1's nine levels on a second page (plans thps1.md T3; arcade_lists.hpp): the host can swap the set between levels (64-bit)
+    bool thps1_levels = false;
     // The quick start's Competition Session (OT_QUICK_MODE=competition), on any level (the host marks the level a contest for the session):
     //   judge_level   the level whose judging Competition::judge_score uses (its three score thresholds and its deduction rule), -1 the level in play: 7, The Bullring.
     //                 Set, GoalScreens::loading_start gives a contest that is not one of the three the plain loading picture (retail leaves its lines unset there)
@@ -82,14 +214,25 @@ struct HostOptions {
     // heard (AudioGame's crowd_react_*, crowd_boo; retail cheers on the levels with a crowd, Skate Street's too, in every mode). The reactions still draw their random
     // numbers, so the run is the same run; only the sounds are left out. Career, the Split Screen and a competition quick start keep them.
     bool quiet_crowd = false;
-    // The custom soundtrack plays (standalone_music.cpp): the pause menu's Sound > TRACK line (FrontScreens::display, status 0x2f) shows "--" in place of the game's track
-    // number, which names a disc track the playlist has replaced. The line still skips songs
+    // The custom soundtrack plays (standalone_music.cpp): the pause menu's Sound > TRACK line (FrontScreens::display, status 0x2f) reads just its label (SKIP TRACK), with no number:
+    // the game's track number would name a disc track the playlist has replaced. The line still skips songs
     bool custom_soundtrack = false;
     bool hide_hud = false;        // the in-level HUD (Panel::display) is not drawn: its code still runs, only its draws are dropped (screenshots and video)
     // The game's own pointer (the arrow NetGame::mouse_draw_cursor draws in the menus) is not drawn: a pad was the last device used. The host sets it on a pad button or a
     // stick or trigger pushed, and clears it when the mouse moves or a mouse button goes down (standalone_platform.cpp). Only the draw is dropped: the pointer's position, its
     // drag state and the menus' hit tests go on as retail's.
     bool pointer_hidden = false;
+    // Single elements of the in-level HUD left out (the launcher's Display > HUD toggles, OT_HUD_HIDE): their draws are muted the way hide_hud mutes the whole HUD
+    // (hidden_packets), their code still runs. 0 = every element drawn, as retail.
+    enum HudPart : std::uint32_t {
+        kHudScore = 1u << 0,       // the score block: the score and the special meter (Panel::display_score)
+        kHudClock = 1u << 1,       // the clock (Panel::display_holding)
+        kHudSwitch = 1u << 2,      // the switch / fakie icon (Panel::draw_switch_icon)
+        kHudTricks = 1u << 3,      // the trick string: the trick names and their points (Panel::display_trick_names, display_trick_points)
+        kHudManual = 1u << 4,      // the manual balance meter (CoreKit::display's 0x0048ac60) and the balance icon (Panel::draw_balance_icon)
+    };
+    std::uint32_t hud_hidden = 0;
+    [[nodiscard]] bool hud_part_hidden(std::uint32_t part) const { return hide_hud || (hud_hidden & part) != 0; }
     bool grind_meter = false;     // a horizontal balance bar is drawn while a skater grinds (CoreKit::display): the PlayStation game's, which the PC game's panel code has but never calls
     bool draws_muted = false;    // DrawKit::walk sets it while it takes a hidden packet: the packet is walked as usual (its state carries on) but DrawKit::emit draws nothing
     // The HUD's polygons are packets written to the polygon arena and drawn later, when the frame's ordering table is walked: the arena range Panel::display wrote with hide_hud

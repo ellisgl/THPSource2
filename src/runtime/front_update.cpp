@@ -75,6 +75,25 @@ void FrontScreens::update() {
     bool leave = false;                       // the frame ends the front end (local_58)
     Buttons b;
     std::uint32_t sound = 0xffffffffu;        // the sound a menu choice plays (ebx)
+    // Arcade Mode: the pad the skater does not see (CoreKit::game_input_update) is the menus' for this update, and cleared again after it for the objects that follow
+    struct ArcadePad {
+        FrontScreens& screens;
+        bool kept;
+        explicit ArcadePad(FrontScreens& f) : screens(f), kept(host_options().arcade_pad_kept) {
+            for (std::uint32_t k = 0; kept && k < HostOptions::kArcadePadBytes; ++k) {
+                set_byte_at(screens.m_, kInputActionStates + k, host_options().arcade_pad[k]);
+            }
+        }
+        ~ArcadePad() {
+            if (kept) {
+                for (std::uint32_t k = 0; k < HostOptions::kArcadePadBytes; ++k) {   // what the menus took (the press latches) stays taken
+                    host_options().arcade_pad[k] = static_cast<std::uint8_t>(byte_at(screens.m_, kInputActionStates + k));
+                }
+                screens.engine(0x004895c0, {0});
+                screens.engine(0x004895c0, {1});
+            }
+        }
+    } arcade_pad(*this);
     {
         const std::uint32_t status = global_word(m_, front::kStatus);
         if ((global_byte(m_, 0x0056b038) == 0 || status != 1) && status != 0x12) {
@@ -112,6 +131,10 @@ void FrontScreens::update() {
         }
     };
 
+    if (host_options().next_track) {   // the next-track hotkey: the sound page's next track
+        host_options().next_track = false;
+        engine(0x004abcb0, {1});
+    }
     {   // a host request outlives only the frame it is answered in: the level was not in play (a menu, a load), so the player no longer wants it
         const std::uint32_t status = global_word(m_, front::kStatus);
         int& request = host_options().request;
@@ -124,6 +147,47 @@ void FrontScreens::update() {
         // gameplay: a pause (start, or a lost controller) puts up the pause menu
         const std::uint32_t skater = global_word(m_, kSkater);
         const std::uint32_t second = word_at(m_, skater + 0x20);
+        if (host_options().arcade) {   // Arcade Mode (host_options.hpp): the host asks for its menu over the level; a choice that closed it holds the pad until let go
+            if (host_options().arcade_menu) {
+                host_options().arcade_menu = false;
+                HostOptions& host = host_options();
+                if (host.arcade_reopen_settings >= 0) {   // the home reloaded for a new skater: back to Settings on the row
+                    arcade_settings_open(static_cast<std::uint32_t>(host.arcade_reopen_settings));
+                } else if (host.arcade_reopen_main) {
+                    arcade_menu_open(front::kArcadeSettingsLine);
+                } else if (host.arcade_home_list >= 0) {
+                    arcade_levels_open(host.arcade_home_list);   // CHANGE LEVEL after a run: the mode's list on the level played (arcade_line_go)
+                } else {
+                    arcade_menu_open();   // on CAREER, the first line (QUIT after a run, a goal screen's Back, the boot)
+                }
+                host.arcade_home_list = -1;
+                host.arcade_reopen_settings = -1;
+                host.arcade_reopen_main = false;
+                break;
+            }
+            if (host_options().arcade_open_levels) {   // a goal screen's Back (goals_loading.cpp): home, the Arcade menu over New York as QUIT does (2026-12-12: not the list over the chosen level)
+                host_options().arcade_open_levels = false;
+                arcade_line_go(0);
+                break;
+            }
+            if (host_options().arcade_release) {
+                // every held byte of both blocks' records, and the sticks, at rest: the skater has the pad again from the next poll
+                bool held = false;
+                for (std::uint32_t player = 0; player < 2; ++player) {
+                    const std::uint32_t block = kInputActionStates + player * 0x16c;
+                    for (std::uint32_t record = 0; record < 20; ++record) {
+                        held = held || global_byte(m_, block + record * 0x10) != 0;
+                    }
+                }
+                for (std::uint32_t k = 0; k < 4; ++k) {
+                    held = held || global_byte(m_, 0x0056b140 + k) != 0;
+                }
+                if (held) {
+                    break;
+                }
+                host_options().arcade_release = false;
+            }
+        }
         if (global_word(m_, 0x0056e5d8) == 2 && b.accept != 0) {
             set_global_word(m_, 0x0056e698, 0);
             set_global_word(m_, 0x0056a8e0, 0);
@@ -178,9 +242,20 @@ void FrontScreens::update() {
         if (global_int(m_, front::kCurrentLevel) > 9 && global_int(m_, front::kCurrentLevel) != 0xd) {
             cmenu_entry_off(paused, str(kSkipToRestart));
         }
-        cmenu_add_entry(paused, str(kSoundLevels));
-        cmenu_add_entry(paused, str(global_word(m_, front::kGameMode) == 7 ? kEndGame : kEndRun));
-        if (host_options().quick_play) {
+        if (host_options().arcade) {
+            // Arcade's pause list (2026-12-13): CONTINUE, RETRY, SOUND LEVELS, END RUN, as retail's; END RUN in every mode (a free skate's goes to the end menu,
+            // RETRY, CHANGE LEVEL, QUIT: update case 1). No QUIT here: the end menu's leaves the level
+            arcade_write_lines();
+            if (host_options().arcade_mode == 4 || host_options().arcade_mode == 2) {
+                cmenu_add_entry(paused, front::kArcadeViewGoalsText);   // a career run or speed run: the level's goals (status kStatusArcadeGoals; the person, 2026-12-13)
+            }
+            cmenu_add_entry(paused, str(kSoundLevels));
+            cmenu_add_entry(paused, str(kEndRun));
+        } else {
+            cmenu_add_entry(paused, str(kSoundLevels));
+            cmenu_add_entry(paused, str(global_word(m_, front::kGameMode) == 7 ? kEndGame : kEndRun));
+        }
+        if (host_options().quick_play && !host_options().arcade) {
             cmenu_add_entry(paused, str(kQuit));   // the quick start's way back to the launcher (case 3); retail's pause menu has no Quit line
         }
         if (global_byte(m_, 0x006a3b21) != 0) {
@@ -264,12 +339,23 @@ void FrontScreens::update() {
             cmenu_entry_off(menu(front::kMenuPaused), str(kSkipToRestart));
         }
         cmenu_update(menu(front::kMenuPaused));
+        if (host_options().arcade) {
+            menu_mouse(menu(front::kMenuPaused), b);   // Arcade's menus take the pointer (a right click or Esc is Back: Continue)
+        }
         if (host_options().request == 3) {   // the host's retry: the pause menu's Retry choice
             host_options().request = 0;
             restart_comp_frig();
             leave = true;
             set_global_word(m_, 0x0056a8d0, 7);
             engine(0x004195e0);
+        }
+        if (b.accept != 0 && host_options().arcade && cmenu_choice_is(menu(front::kMenuPaused), front::kArcadeViewGoalsText)) {
+            play(5);
+            set_status(0xd04, front::kStatusArcadeGoals);
+            break;
+        }
+        if (b.accept != 0 && host_options().arcade && arcade_line_chosen(menu(front::kMenuPaused))) {
+            break;
         }
         if (b.accept != 0) {
             if (choice(front::kMenuPaused, kEndRun)) {

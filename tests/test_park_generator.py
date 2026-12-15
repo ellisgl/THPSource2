@@ -5,13 +5,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import cxx_cache
 import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "re/evidence/fixtures"
 SOURCES = ["src/runtime/gen_objs_pool.cpp", "src/runtime/gen_objs_out.cpp", "src/runtime/gen_objs_gap.cpp", "src/runtime/gen_objs_poly.cpp",
-           "src/runtime/gen_face_removal.cpp", "src/runtime/gen_piece_tables.cpp", "src/runtime/level_gen_maps.cpp", "src/runtime/level_gen_pieces.cpp",
+           "src/runtime/gen_face_removal.cpp", "src/runtime/gen_piece_tables.cpp", "src/runtime/custom_pieces.cpp", "src/runtime/level_gen_maps.cpp", "src/runtime/level_gen_pieces.cpp",
            "src/runtime/level_gen_edit.cpp", "src/runtime/level_gen_prk.cpp", "src/runtime/level_gen_load.cpp", "src/runtime/level_gen_region.cpp",
            "src/runtime/level_gen_rails.cpp"]
 SLICES = ["park-maps", "park-pieces", "park-edit", "park-prk", "park-region", "park-rails"]
@@ -22,7 +23,7 @@ def _compile(directory, name, sources):
     if compiler is None:
         pytest.skip("g++ is not installed")
     binary = directory / name
-    build = subprocess.run(
+    build = cxx_cache.run(
         [compiler, "-std=c++20", "-O1", "-I", str(ROOT / "src/runtime"), *[str(ROOT / source) for source in sources], "-o", str(binary)],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )

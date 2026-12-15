@@ -1,4 +1,5 @@
 #include "atmosphere.hpp"
+#include "host_options.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -38,8 +39,9 @@ constexpr Key kKeys[] = {
     {17.5f, {1.10f, 0.97f, 0.80f}, 1.00f, 1.10f, {0.86f, 0.74f, 0.60f}, 1.00f, 1.05f, {0.84f, 0.72f, 0.56f}, {0.88f, 0.76f, 0.60f}, 0.20f, {0.50f, 0.56f, 0.74f}, 0.70f, {1.00f, 0.88f, 0.72f}},   // golden hour
     {19.5f, {1.06f, 0.82f, 0.68f}, 1.08f, 1.05f, {0.68f, 0.47f, 0.37f}, 1.10f, 1.10f, {0.78f, 0.40f, 0.26f}, {0.74f, 0.42f, 0.32f}, 0.30f, {0.36f, 0.24f, 0.40f}, 0.90f, {0.96f, 0.60f, 0.44f}},   // sunset
     {20.7f, {0.64f, 0.56f, 0.78f}, 1.30f, 0.90f, {0.36f, 0.32f, 0.50f}, 1.25f, 0.90f, {0.20f, 0.18f, 0.36f}, {0.24f, 0.21f, 0.35f}, 0.40f, {0.09f, 0.08f, 0.22f}, 0.80f, {0.30f, 0.25f, 0.36f}},   // dusk
-    {23.5f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f, {0.060f, 0.070f, 0.110f}},   // night
-    {26.0f, {0.36f, 0.42f, 0.66f}, 1.50f, 0.70f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f, {0.060f, 0.070f, 0.110f}},   // the small hours (2.0)
+    // night: lifted three times 2026-12-13 (the person: "a touch lighter", "another touch", "one touch lighter"; was 0.36 0.42 0.66, gamma 1.50)
+    {23.5f, {0.54f, 0.62f, 0.96f}, 1.32f, 0.74f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f, {0.060f, 0.070f, 0.110f}},   // night
+    {26.0f, {0.54f, 0.62f, 0.96f}, 1.32f, 0.74f, {0.14f, 0.18f, 0.34f}, 1.40f, 0.70f, {0.02f, 0.03f, 0.09f}, {0.03f, 0.04f, 0.10f}, 0.50f, {0.010f, 0.015f, 0.050f}, 0.60f, {0.060f, 0.070f, 0.110f}},   // the small hours (2.0)
 };
 constexpr int kKeyCount = static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0]));
 
@@ -170,24 +172,30 @@ bool parse(const char* text, State& out) {
                 any = true;
             }
         } else if (key == "moon") {
+            // the moon is fixed from 2026-12-07; an old moon=full|real is accepted and changes nothing
             if (value == "full" || value == "real") {
-                s.moon_full = value == "full";
                 any = true;
             }
-        } else if (key == "rare" || key == "crickets") {
+        } else if (key == "mist") {
+            char* stop = nullptr;
+            const float number = std::strtof(value.c_str(), &stop);
+            if (stop != value.c_str() && number == number) {
+                s.mist = clampf(number, 0.0f, 1.0f);
+                any = true;
+            }
+        } else if (key == "rare") {
             if (value == "off" || value == "on") {
-                (key == "rare" ? s.rare : s.crickets) = value == "on";
+                s.rare = value == "on";
                 any = true;
             }
-        } else if (key == "intensity" || key == "wind" || key == "wet" || key == "cover" || key == "sound") {
+        } else if (key == "intensity" || key == "wind" || key == "wet" || key == "cover") {
             char* stop = nullptr;
             const float number = std::strtof(value.c_str(), &stop);
             if (stop != value.c_str() && number == number) {
                 float& target = key == "intensity" ? s.intensity
                                 : key == "wind"    ? s.wind
                                 : key == "wet"     ? s.wet_ground
-                                : key == "cover"   ? s.snow_cover
-                                                   : s.sound;
+                                                   : s.snow_cover;
                 target = clampf(number, key == "wind" ? -1.0f : 0.0f, 1.0f);
                 any = true;
             }
@@ -264,7 +272,7 @@ void set_weather(int weather) {
 }
 
 LevelInfo level_info(int level) {
-    //                          own    indoor  replace  sky band (the no-fog draws are only sky models: W1's table, distant scenery in Philadelphia and Chopper Drop)  paint (W10: scripts/play/w10/paint.py)
+    //                          own    indoor  replace  sky band (the no-fog draws are only sky models: W1's table, distant scenery in Philadelphia and Chopper Drop)  paint (W10: scripts/play/shots/paint.py)
     //                          sky outside (an indoor level's sky class is the world outside; not Skatepark Heaven's space), sun shafts (2026-12-05)
     static const LevelInfo table[] = {
         {12.5f, true, 0.0f, false, {1.23f, 1.25f, 1.20f}, true, false},    // 0 Hangar
@@ -285,6 +293,29 @@ LevelInfo level_info(int level) {
         return table[level];
     }
     return {12.5f, true, 0.0f, false, {1.00f, 1.00f, 1.00f}, false, false};   // the park editor's parks and anything else: no way to know
+}
+
+HazeShape haze_shape(int level) {
+    // tuned by eye at fog Off (enhancedgraphics.md, E2): the open levels a long hazy reach, the indoor ones a faint one over their far walls
+    static const HazeShape table[] = {
+        {3000.0f, 30000.0f, 6000.0f, 0.0f},    // 0 Hangar: indoor
+        {2000.0f, 16000.0f, 5000.0f, 0.6f},    // 1 School II
+        {2000.0f, 14000.0f, 5000.0f, 1.0f},    // 2 Marseille: sunset
+        {2000.0f, 16000.0f, 5000.0f, 0.0f},    // 3 New York: night, no sun
+        {2000.0f, 18000.0f, 5000.0f, 0.6f},    // 4 Venice Beach
+        {3000.0f, 30000.0f, 6000.0f, 0.0f},    // 5 Skate Street: covered
+        {2000.0f, 14000.0f, 5000.0f, 0.3f},    // 6 Philadelphia: overcast
+        {2000.0f, 18000.0f, 5000.0f, 0.5f},    // 7 The Bullring
+        {2000.0f, 12000.0f, 4000.0f, 0.8f},    // 8 Chopper Drop: sea fog at dusk
+        {0.0f, 0.0f, 1.0f, 0.0f},              // 9 Skatepark Heaven: space
+        {3000.0f, 20000.0f, 6000.0f, 0.6f},    // 10 Downhill Jam
+        {3000.0f, 30000.0f, 6000.0f, 0.0f},    // 11 Skate Park: indoor
+        {3000.0f, 30000.0f, 6000.0f, 0.0f},    // 12 Warehouse: indoor
+    };
+    if (level >= 0 && level < static_cast<int>(sizeof(table) / sizeof(table[0]))) {
+        return table[level];
+    }
+    return {0.0f, 0.0f, 1.0f, 0.0f};
 }
 
 float lights_on(float hour) {
@@ -351,15 +382,18 @@ static Scene evaluate_clock(const State& st, int level, std::uint32_t clear_colo
     // dark as Venice Beach at Night); only Default is the level's own picture. The level's paint (its textures' brightness and tint) is brought to the levels' mean first.
     const float strength = info.indoor ? 0.5f : 1.0f;
     // W4: the lights of the place. On by night; dimmed off by day (a lit car's headlights at noon in New York)
+    // Enhanced Night lights off (OT_NIGHT_LIGHTS=0, host_options.hpp): look.lit stays zero, the lit textures and lamps are the game's own under the hour's grade
     const float lights = lights_on(st.hour);
-    look.lit[0] = lights;
-    look.lit[1] = 1.0f - lights;
-    look.lit[2] = 0.35f * lights;
-    look.lit[3] = lights;
+    const float added = host_options().night_lights ? lights : 0.0f;
+    look.lit[0] = added;
+    look.lit[1] = host_options().night_lights ? 1.0f - lights : 0.0f;
+    look.lit[2] = 0.35f * added;
+    look.lit[3] = added;
     // 2026-12-05: daylight indoors. The windows and skylights (the program's pane list; murals on inside walls are not on it) take the sky's grade below, and the sunbeams fade out
     // with the lights coming on (the person's play: the Warehouse's lit windows and beams, Skate Street's skylight and blue sky, all at Night)
     look.daylight[0] = lights;
     look.daylight[1] = info.sun_shafts ? 1.0f : 0.0f;
+    look.daylight[2] = info.indoor ? 1.0f : 0.0f;   // E4b: an indoor level's lamps stay on by day
     const auto absolute = [strength](float v) { return lerp(1.0f, v, strength); };
     // the sky class (and the panes, which take its grade) is the world outside: an indoor level's own lights do not reach it, so it takes the whole curve (Skatepark Heaven's
     // space keeps the indoor half)
@@ -704,8 +738,9 @@ SkyBodies sky_bodies(float hour, int level) {
     const float base = sun_heading(level);
     const float heading = base + (h <= 19.5f ? 10.0f * (h - 19.5f) : 22.0f * (h - 19.5f)) * kDeg;
     const Vec3 sun = direction(elevation, heading);
-    const float moon_elevation = -0.5f * elevation;   // at most 31 degrees: the skate camera hardly ever frames the sky higher
-    const Vec3 moon = direction(moon_elevation, heading + kPi);
+    // the moon is fixed: the same place every night, opposite the level's sunset, low enough for the skate camera to frame
+    const float moon_elevation = kMoonElevation;
+    const Vec3 moon = direction(moon_elevation, base + kPi);
     out.sun[0] = sun.x;
     out.sun[1] = sun.y;
     out.sun[2] = sun.z;
@@ -718,14 +753,6 @@ SkyBodies sky_bodies(float hour, int level) {
     return out;
 }
 
-float moon_phase(double unix_seconds) {
-    constexpr double kNewMoon = 947182440.0;   // 2000-01-06 18:14 UTC
-    constexpr double kMonth = 29.530588853 * 86400.0;
-    double cycles = (unix_seconds - kNewMoon) / kMonth;
-    cycles -= std::floor(cycles);
-    return static_cast<float>(cycles);
-}
-
 float shadow_strength(const State& st, int level) {
     const float cloudy = 1.0f - 0.7f * weather_look(st).cloud;   // under clouds the shadow is faint
     if (st.hour < 0.0f || level_info(level).indoor) {
@@ -734,7 +761,7 @@ float shadow_strength(const State& st, int level) {
     return smooth_between(-3.0f, 22.0f, sky_bodies(st.hour, level).sun_elevation) * cloudy;
 }
 
-void build_sky(const State& st, int level, const SkyView& view, double seconds, double now, std::vector<OtHalVertex>& out) {
+void build_sky(const State& st, int level, const SkyView& view, double seconds, double /*now: the moon is fixed*/, std::vector<OtHalVertex>& out) {
     if (!st.on || st.hour < 0.0f || level_info(level).indoor) {
         return;
     }
@@ -793,10 +820,10 @@ void build_sky(const State& st, int level, const SkyView& view, double seconds, 
         rings(mesh, sun, centre, ring, 4, 28);
     }
 
-    // the moon, the real date's phase unless the setting says full: the lit part is a strip of scanlines between the limb and the terminator, over a faint earthlit disc
+    // the moon, a fixed waxing gibbous (kMoonPhase): the lit part is a strip of scanlines between the limb and the terminator, over a faint earthlit disc
     const float moon_alpha = smooth_between(0.0f, 10.0f, -e) * smooth_between(-3.0f, 1.0f, bodies.moon_elevation);
     if (moon_alpha > 0.0f) {
-        const float phase = st.moon_full ? 0.5f : moon_phase(now);
+        const float phase = kMoonPhase;
         const float radius = 3.6f;
         const Vec3 helper = {0.0f, -1.0f, 0.0f};
         const Vec3 right = normalise(cross(helper, moon));   // the sky's right as seen from the ground, facing the moon
@@ -1157,6 +1184,31 @@ Surface surface_step(const State& st, int level, Surface now, float seconds, boo
 float daylight(const State& st, int level) {
     const float hour = st.hour < 0.0f ? level_info(level).own_hour : st.hour;
     return smooth_between(-6.0f, 14.0f, sky_bodies(hour, level).sun_elevation);
+}
+
+float mist_density(const State& st, int level) {
+    const LevelInfo info = level_info(level);
+    if (info.indoor) {
+        return 0.0f;
+    }
+    float h = st.hour < 0.0f ? info.own_hour : st.hour;
+    h = std::fmod(h, 24.0f);
+    if (h < 0.0f) {
+        h += 24.0f;
+    }
+    // the dawn mist: rising from 4 h, thickest from 5.5 h to 8 h, burnt off by 10.5 h; a thinner one lies in the night, from the evening to the small hours
+    const float dawn = smooth_between(4.0f, 5.5f, h) * (1.0f - smooth_between(8.0f, 10.5f, h));
+    const float night = 0.3f * std::max(smooth_between(18.5f, 21.0f, h), 1.0f - smooth_between(3.0f, 5.0f, h));
+    float time = std::max(dawn, night);
+    float weather = 0.0f;
+    switch (st.weather) {
+        case kRain: weather = 1.0f; break;
+        case kSnow: weather = 0.55f; break;
+        case kOvercast: weather = 0.5f; break;
+        case kSunny: time *= 0.4f; break;   // a sunny day burns it off sooner
+        default: break;
+    }
+    return clampf(std::max(time, weather), 0.0f, 1.0f);
 }
 
 // The weather over the clock's picture: the light grey and darker, the sky and the clear colour toward grey, the fog nearer and paler. The level's own picture (no hour) takes the same

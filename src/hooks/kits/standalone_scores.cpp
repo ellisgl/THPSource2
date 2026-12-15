@@ -3,7 +3,9 @@
 // installed: the hooks stay null and the game runs retail's code with nothing more read.
 #include "standalone_scores.hpp"
 
+#include "arcade_results.hpp"
 #include "score_recorder.hpp"
+#include "standalone_stats.hpp"
 
 #include "../../runtime/host_options.hpp"
 #include "../../runtime/score_hooks.hpp"
@@ -20,7 +22,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,6 +44,10 @@ constexpr std::uint32_t kPlayers = 0x00533f3c;         // the number of players
 constexpr std::uint32_t kSecondPlayer = 0x0056a85c;    // the second player's object, 0 without one
 constexpr std::uint32_t kInitials = 0x0056a408;        // the letters a new table row is given (H1 keeps the launcher's there)
 constexpr std::uint32_t kHighScores = 0x00569ebc;      // 14 tables of 8 rows of 8 bytes: three letters, the character, the score
+
+constexpr std::uint32_t kCurrentLevel = 0x0056a898;
+constexpr std::uint32_t kFirstPlayer = 0x0056a858;     // the first player's skater object
+constexpr std::uint32_t kSkaterSlot = 0x0056c584;      // the first player's slot: the character
 
 constexpr std::uint32_t kStatusEntry = 0x2e;           // the high-score entry: the game edits a row's letters
 
@@ -145,6 +153,9 @@ void on_run_end(const runtime::scorehooks::RunEnd& run) {
     scores::RunEnd e;
     e.mode = run.mode;
     e.level = run.level;
+    if (runtime::host_options().level_set == 1 && run.level >= 0 && run.level < 9 && run.table != static_cast<std::uint32_t>(opentony::scores::kCustomParkLevel)) {
+        e.level = opentony::scores::thps1_level(run.level);   // THPS1's levels in the THPS1 set (plans thps1.md T3)
+    }
     e.table = run.table;
     e.place = run.place;
     e.score = run.score;
@@ -159,7 +170,260 @@ void on_entry_accepted(std::uint32_t table, std::int32_t place) {
     if (!g_recorder || place < 0 || place > 7 || table > 13) {
         return;
     }
-    g_recorder->accepted(table, place, letters_at(kHighScores + (static_cast<std::uint32_t>(place) + table * 8) * 8));
+    const std::string letters = letters_at(kHighScores + (static_cast<std::uint32_t>(place) + table * 8) * 8);
+    g_recorder->accepted(table, place, letters);
+    initials_entered(letters);   // the next entry, and the launcher's You > Initials, start from them
+}
+
+// An Arcade level list's TO BEAT line (host_options.hpp arcade_to_beat): the level's best on the mode's board, whoever set it,
+// read from the score file again whenever it changed. Free skate is the Combo board, a single session the Scores board (career and single runs), a speed run the
+// speed runs with the cash (Arcade's only kind), a competition the judges' totals.
+// The score file's runs, read again whenever the file changed; null without OT_SCORES_FILE
+const opentony::scores::File* score_file() {
+    namespace sc = opentony::scores;
+    static sc::File file;
+    static std::filesystem::file_time_type stamp{};
+    static bool loaded = false;
+    const std::wstring name = environment_wide(L"OT_SCORES_FILE");
+    if (name.empty()) {
+        return nullptr;
+    }
+    const std::filesystem::path path(name);
+    std::error_code error;
+    const std::filesystem::file_time_type now = std::filesystem::last_write_time(path, error);
+    if (!loaded || (!error && now != stamp)) {
+        file = sc::load(path);
+        stamp = error ? std::filesystem::file_time_type{} : now;
+        loaded = true;
+    }
+    return &file;
+}
+
+std::string arcade_to_beat(int mode, int level) {
+    namespace sc = opentony::scores;
+    static int said = -1;
+    if (said != mode * 100 + level) {
+        said = mode * 100 + level;
+        std::printf("scores: arcade TO BEAT for mode %d, level %d%s\n", mode, level, mode == 4 && level >= 0 ? (": " + career_text(level) + ", " + career_cash_text()).c_str() : "");
+        std::fflush(stdout);
+    }
+    if (mode == 4) {
+        // CAREER (A11): the level's goals and what opens the next; after a newline the skater's career cash (front_update_late.cpp draws it as a second line)
+        return (level >= 0 ? career_text(level) : std::string()) + "\n" + career_cash_text();
+    }
+    const sc::File* loaded = score_file();
+    if (loaded == nullptr) {
+        return {};
+    }
+    const sc::File& file = *loaded;
+    static constexpr sc::Board kBoards[] = {sc::Board::Combos, sc::Board::Scores, sc::Board::SpeedRunsCash, sc::Board::Competitions};
+    const sc::Board board = kBoards[mode >= 0 && mode < 4 ? mode : 1];
+    const std::vector<sc::Record> all = sc::best(file.records, level, board, file.records.size());
+    if (all.empty()) {
+        return "NO SCORE YET";
+    }
+    auto value = [](const sc::Record& r) {
+        return r.mode == sc::Mode::Competition ? sc::judged_text(r.judged) : sc::is_speed_run(r.mode) ? sc::run_time(r.time_ms) : sc::thousands(r.score);
+    };
+    // the mode's own label and the level's best on the board, whoever set it: free skate BEST COMBO, a single session HIGH SCORE, a speed run BEST TIME, a competition BEST SCORE
+    static constexpr const char* kLabels[] = {"BEST COMBO ", "HIGH SCORE ", "BEST TIME ", "BEST SCORE "};
+    return kLabels[mode >= 0 && mode < 4 ? mode : 1] + value(all.front());
+}
+
+// ---- Arcade's results screen and free skate card (plans ArcadeMode.md A6; arcade_results.hpp) ----
+std::optional<arcade_results::Screen> g_screen;
+bool g_screen_card = false;
+
+std::string trimmed(std::string text) {
+    while (!text.empty() && text.back() == ' ') {
+        text.pop_back();
+    }
+    return text;
+}
+
+void screen_open(const arcade_results::Input& in) {
+    const opentony::scores::File* file = score_file();
+    g_screen = arcade_results::build(file != nullptr ? file->records : std::vector<opentony::scores::Record>{}, in);
+    g_screen_card = in.card;
+    std::string career;
+    for (const arcade_results::Note& note : g_screen->career) {
+        career += " | " + note.text;
+    }
+    log_line("scores: arcade results: " + g_screen->title + " | " + g_screen->result + " | " + g_screen->status + (g_screen->entry ? " | initials entry" : "") +
+             (g_screen->splits.empty() ? "" : " | splits " + std::to_string(g_screen->splits.size()) + (g_screen->splits.front().delta.empty() ? "" : " first " + g_screen->splits.front().delta)) + career);
+}
+
+// A speed run ended before its last goal (pause END RUN): the screen, with no entry and nothing written, only when one of its goals beat the same goal of the
+// player's fastest run (the person, 2026-12-13)
+bool unfinished_speed_run_open() {
+    SessionResult result;
+    int total = 0;
+    if (!speed_run_unfinished(result, total)) {
+        return false;
+    }
+    const int level = runtime::host_options().level_set == 1 && result.level >= 0 && result.level < 9 ? opentony::scores::thps1_level(result.level) : result.level;
+    arcade_results::Input in;
+    in.run = opentony::scores::make_record(result.cash ? opentony::scores::Mode::SpeedRunCash : opentony::scores::Mode::SpeedRun, level, result.skater,
+                                           letters_at(kInitials), result.score, std::time(nullptr));
+    in.run.time_ms = result.time_ms;
+    in.run.splits = result.splits;
+    in.recorded = false;
+    in.cheat = result.cheat || cheat_on_now();
+    in.unfinished = true;
+    in.goals_total = total;
+    in.mine = trimmed(letters_at(kInitials));
+    stats_highlights(in.highlights);
+    const opentony::scores::File* file = score_file();
+    const arcade_results::Screen screen = arcade_results::build(file != nullptr ? file->records : std::vector<opentony::scores::Record>{}, in);
+    if (in.cheat || !arcade_results::beats_best(screen)) {
+        log_line("scores: arcade unfinished speed run: no goal beat your best, no results screen");
+        return false;
+    }
+    screen_open(in);
+    return true;
+}
+
+bool arcade_results_open() {
+    if (!g_recorder) {
+        return false;
+    }
+    if (!g_recorder->has_outcome()) {
+        return runtime::host_options().speed_run && unfinished_speed_run_open();
+    }
+    const scores::Outcome outcome = *g_recorder->take_outcome();
+    arcade_results::Input in;
+    in.run = outcome.record;
+    in.recorded = outcome.recorded;
+    in.cheat = outcome.cheat;
+    in.mine = trimmed(letters_at(kInitials));
+    stats_highlights(in.highlights);
+    if (outcome.record.mode == opentony::scores::Mode::Career) {
+        // CAREER shows the game's own goals screen (0xb) before the end menu, not this board: the score is written now with the launcher's letters, no screen
+        if (g_recorder) {
+            g_recorder->release(in.mine);
+        }
+        log_line("scores: arcade CAREER run written silently (the goals screen replaces the results board)");
+        return false;
+    }
+    screen_open(in);
+    return true;
+}
+
+bool arcade_card_open() {
+    arcade_results::Highlights h;
+    if (!g_recorder || !stats_highlights(h) || h.skated_ms < arcade_results::kCardMinMs) {
+        return false;
+    }
+    const std::uint32_t player = retail<std::uint32_t>(kFirstPlayer);
+    const int skater = player != 0 ? static_cast<int>(retail<std::uint32_t>(player + 0x2cc0)) : static_cast<int>(retail<std::uint32_t>(kSkaterSlot));
+    arcade_results::Input in;
+    in.card = true;
+    int level = static_cast<int>(retail<std::uint32_t>(kCurrentLevel));
+    if (runtime::host_options().level_set == 1 && level >= 0 && level < 9) {
+        level = opentony::scores::thps1_level(level);
+    }
+    in.run = opentony::scores::make_record(opentony::scores::Mode::Combo, level, skater, letters_at(kInitials),
+                                           h.best_combo, std::time(nullptr));
+    in.run.tricks = static_cast<int>(h.best_combo_tricks);
+    in.cheat = h.cheat || cheat_on_now();
+    in.recorded = h.best_combo > 0 && !in.cheat;
+    in.mine = trimmed(letters_at(kInitials));
+    in.highlights = h;
+    screen_open(in);
+    return true;
+}
+
+void arcade_results_lines(std::vector<runtime::HostOptions::ArcadeText>& out) {
+    out.clear();
+    if (!g_screen) {
+        return;
+    }
+    for (const arcade_results::Text& t : arcade_results::lines(*g_screen)) {
+        runtime::HostOptions::ArcadeText a;
+        a.text = t.text;
+        a.x = t.x;
+        a.y = t.y;
+        a.scale = t.scale;
+        a.r = t.r;
+        a.g = t.g;
+        a.b = t.b;
+        a.justify = t.justify;
+        a.pulse = t.pulse;
+        a.grow = t.grow;
+        out.push_back(std::move(a));
+    }
+}
+
+// In-game High Scores (A8): a level's best on each board (the summary), or a mode's Top 10 on a level, read from the score file (again when it changed)
+void arcade_board_lines(int mode, int level, int index, int count, std::vector<runtime::HostOptions::ArcadeText>& out) {
+    out.clear();
+    const opentony::scores::File* file = score_file();
+    const std::vector<opentony::scores::Record> none;
+    const std::vector<opentony::scores::Record>& records = file != nullptr ? file->records : none;
+    const arcade_results::BoardView view = mode == arcade_results::kSummaryMode
+                                               ? arcade_results::summary_view(records, level, index, count, trimmed(letters_at(kInitials)))
+                                               : arcade_results::board_view(records, mode, level, index, count, trimmed(letters_at(kInitials)));
+    static int said = -1;
+    if (said != mode * 100 + level) {
+        said = mode * 100 + level;
+        log_line("scores: arcade board " + view.title + " | " + view.level + " | " + view.place + " | " + std::to_string(view.rows.size()) + " rows" +
+                 (view.rows.empty() ? "" : " | #1 " + view.rows.front().initials + " " + view.rows.front().value));
+    }
+    for (const arcade_results::Text& t : arcade_results::board_lines(view)) {
+        runtime::HostOptions::ArcadeText a;
+        a.text = t.text;
+        a.x = t.x;
+        a.y = t.y;
+        a.scale = t.scale;
+        a.r = t.r;
+        a.g = t.g;
+        a.b = t.b;
+        a.justify = t.justify;
+        a.pulse = t.pulse;
+        out.push_back(std::move(a));
+    }
+}
+
+int g_screen_frames = 0;
+bool arcade_results_input(int letter, int cursor, bool done) {
+    if (!g_screen) {
+        return true;
+    }
+    ++g_screen_frames;
+    if (g_screen->entry && (letter != 0 || cursor != 0)) {
+        arcade_results::letter_step(*g_screen, letter);
+        if (cursor != 0) {
+            arcade_results::cursor_step(*g_screen, cursor);
+        }
+        log_line("scores: arcade initials '" + arcade_results::letters(*g_screen) + "', letter " + std::to_string(g_screen->cursor + 1));
+    }
+    if (!done) {
+        return false;
+    }
+    const std::string letters = g_screen->entry ? arcade_results::letters(*g_screen) : std::string();
+    if (!letters.empty()) {
+        initials_entered(letters);   // the next entry, and the launcher's You > Initials, start from them
+    }
+    if (g_screen_card) {
+        if (!letters.empty()) {
+            g_recorder->set_combo_initials(letters);   // the visit's combo line, written when the visit closes
+        }
+    } else {
+        // a single session the game placed in its own table of eight: that row gets the letters too
+        const std::int32_t place = static_cast<std::int32_t>(retail<std::uint32_t>(kPlace));
+        const auto& held = g_recorder->held();
+        if (!letters.empty() && held && place >= 0 && place < 8 && opentony::scores::on_score_board(*held) && held->level >= 0 && held->level < 14) {
+            const std::uint32_t row = kHighScores + (static_cast<std::uint32_t>(place) + static_cast<std::uint32_t>(held->level) * 8) * 8;
+            for (std::uint32_t k = 0; k < 3; ++k) {
+                retail<std::uint8_t>(row + k) = static_cast<std::uint8_t>(letters[k]);
+            }
+        }
+        g_recorder->release(letters);
+    }
+    log_line("scores: arcade results closed" + (letters.empty() ? std::string() : " ('" + letters + "')") + " after " + std::to_string(g_screen_frames) + " frames");
+    g_screen_frames = 0;
+    g_screen.reset();
+    return true;
 }
 
 void install() {
@@ -172,6 +436,15 @@ void install() {
     g_recorder->set_speed_run(runtime::host_options().speed_run || game_options().quick_mode == QuickMode::SpeedRun);
     runtime::scorehooks::hooks().run_end = on_run_end;
     runtime::scorehooks::hooks().entry_accepted = on_entry_accepted;
+    if (runtime::host_options().arcade) {
+        runtime::host_options().arcade_to_beat = arcade_to_beat;
+        g_recorder->set_hold(true);
+        runtime::host_options().arcade_results_open = arcade_results_open;
+        runtime::host_options().arcade_card_open = arcade_card_open;
+        runtime::host_options().arcade_results_lines = arcade_results_lines;
+        runtime::host_options().arcade_results_input = arcade_results_input;
+        runtime::host_options().arcade_board_lines = arcade_board_lines;
+    }
     std::atexit([] { scores_shutdown(); });   // ExitProcess runs the DLL's exit list: a run still held for its initials is written
     log_line("scores: recording finished runs (OT_SCORES_FILE)");
     const char* in_game = std::getenv("OT_SCORES_IN_GAME");
@@ -212,7 +485,7 @@ void scores_combo(int level, int skater, std::int64_t points, int tricks) {
     if (!g_checked) {
         install();
     }
-    if (!g_recorder || level < 0 || level >= opentony::scores::kLevelCount || points <= 0) {
+    if (!g_recorder || level < 0 || level >= opentony::scores::kBoardLevelCount || points <= 0) {   // the stats collector's ids: THPS1's 14..22 too
         return;
     }
     opentony::scores::Record record =
@@ -223,6 +496,17 @@ void scores_combo(int level, int skater, std::int64_t points, int tricks) {
 
 bool scores_recording() { return g_recorder != nullptr; }
 
+std::filesystem::path scores_folder() {
+    const std::wstring file = environment_wide(L"OT_SCORES_FILE");
+    return file.empty() ? std::filesystem::path{} : std::filesystem::path(file).parent_path();
+}
+
+void scores_set_speed_run(bool on) {
+    if (g_recorder) {
+        g_recorder->set_speed_run(on);
+    }
+}
+
 void scores_session(const SessionResult& result) {
     if (!g_checked) {
         install();
@@ -232,10 +516,12 @@ void scores_session(const SessionResult& result) {
     }
     const bool speed_run = result.time_ms >= 0;
     const opentony::scores::Mode mode = !speed_run ? opentony::scores::Mode::Competition : result.cash ? opentony::scores::Mode::SpeedRunCash : opentony::scores::Mode::SpeedRun;
-    opentony::scores::Record record = opentony::scores::make_record(mode, result.level, result.skater, letters_at(kInitials), result.score, std::time(nullptr));
+    const int level = runtime::host_options().level_set == 1 && result.level >= 0 && result.level < 9 ? opentony::scores::thps1_level(result.level) : result.level;
+    opentony::scores::Record record = opentony::scores::make_record(mode, level, result.skater, letters_at(kInitials), result.score, std::time(nullptr));
     record.time_ms = result.time_ms;
     record.judged = result.judged;
     record.medal = result.medal;
+    record.splits = result.splits;
     g_recorder->session(record, result.cheat || cheat_on_now());
 }
 

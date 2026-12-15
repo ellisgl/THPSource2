@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a retail file-I/O trace NDJSON (Phase 4.5 probe build/p45/fileio_trace.py:
+"""Turn a retail file-I/O trace NDJSON (Phase 4.5 probe fileio_trace.py (lost; scripts/play/capture/*_trace.py are the pattern):
 FileIO_BackendOpen 0x004e75b0, PKR2_OpenResource 0x004e9940, backend seek/read/close,
 the PRE manager load/unload/lookup) into the compact text fixture consumed by
 src/assets/resource_retail_trace_test.cpp.
@@ -56,7 +56,7 @@ def s32(value):
 
 
 def main(trace_path, pkr_path, out_path):
-    rows = [json.loads(line) for line in open(trace_path)]
+    rows = [json.loads(line) for line in Path(trace_path).read_text().splitlines(keepends=True)]
     lines = [
         "# retail file-I/O trace (Phase 4.5); see scripts/make_fileio_trace_fixture.py",
         f"Z {Path(pkr_path).stat().st_size}",

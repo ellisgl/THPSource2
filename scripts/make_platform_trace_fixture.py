@@ -2,8 +2,8 @@
 """Turn a retail platform (subtype 0x0192) trace NDJSON into the compact text
 fixture consumed by src/trg/platform_object_retail_trace_test.cpp.
 
-The trace comes from a GDB probe (build/p44c/platform_trace.py during Phase
-4.4c) that logs, for every call of the platform update (0x0049fef0) and of
+The trace comes from a GDB probe (platform_trace.py of Phase
+4.4c, lost; scripts/play/capture/*_trace.py are the pattern) that logs, for every call of the platform update (0x0049fef0) and of
 CPlatform__Bounce (0x0049f4c0):
 
   entry / exit : the raw 0x218 bytes of the object before and after the call
@@ -67,7 +67,7 @@ def s32(value):
 
 
 def main(trace_path, trg_path, out_path, limit=0):
-    records = [json.loads(line) for line in open(trace_path)]
+    records = [json.loads(line) for line in Path(trace_path).read_text().splitlines(keepends=True)]
     trg = Path(trg_path).read_bytes()
     meta = next(r for r in records if r["t"] == "meta")
     node0_offset = struct.unpack_from("<I", trg, 12)[0]

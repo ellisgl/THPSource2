@@ -378,7 +378,24 @@ void CoreKit::animation_clock_update() {
 
 // ---- the input and the frame ends ----------------------------------------------------------------------------------------------------------------------------------------------
 
+// Arcade Mode's skater under its menus (A3b): the facing held for the physics and the camera, and the one drawn (game_input_update, game_display)
+namespace {
+struct ArcadeFacing {
+    Word skater = 0;   // nonzero while a menu holds it
+    std::int16_t facing[9] = {};
+    std::int16_t turned[9] = {};
+};
+ArcadeFacing g_arcade_facing;
+}  // namespace
+
 Word CoreKit::game_input_update() {
+    HostOptions& host = host_options();
+    if (host.arcade && host.arcade_pad_kept) {
+        // Arcade Mode: the pad kept from the skater last frame is the pad again before this frame's poll, so a held button stays held (not a new press each frame)
+        for (Word k = 0; k < HostOptions::kArcadePadBytes; ++k) {
+            set_global_byte(m_, 0x0056aff8 + k, host.arcade_pad[k]);
+        }
+    }
     engine(0x00489cd0);
     engine(0x00489a10);
     engine(0x00489e70);
@@ -387,6 +404,84 @@ Word CoreKit::game_input_update() {
     }
     if (global_word(m_, 0x00568a5c) != 0) {
         engine(0x004895c0, {1});
+    }
+    // Arcade Mode (host_options.hpp arcade_pad): under its menus (front.hpp kStatusArcade, kStatusArcadeLevels) and until the choosing press is let go, the skater sees
+    // no pad: both blocks are kept for the front end's own read (FrontScreens::update) and cleared, held directions and analog bytes too
+    host.arcade_pad_kept = false;
+    if (host.arcade) {
+        const Word status = global_word(m_, 0x00561bfc);
+        if (status == 0x41 || status == 0x42 || status == 0x43 || status == 0x45 || status == 0x46 || host.arcade_release) {
+            for (Word k = 0; k < HostOptions::kArcadePadBytes; ++k) {
+                host.arcade_pad[k] = static_cast<std::uint8_t>(global_byte(m_, 0x0056aff8 + k));
+            }
+            host.arcade_pad_kept = true;
+            engine(0x004895c0, {0});
+            engine(0x004895c0, {1});
+        }
+        // and stands still under the menu: a level starts with the skater rolling in and pushing, and nothing else would stop it. Its speed is zeroed and it is
+        // put back where it stood when the menu came up
+        // (A3b) its facing (nine Q12 shorts at +0x2e58) held as it was, so the camera keeps its shot; only the model drawn is turned to face the camera, a little to its
+        // own left (HostOptions::kArcadeTurn), in game_display around the draw
+        static Word held_skater = 0;
+        static Word held[3] = {};
+        // (2026-12-12) and its pose: the animation and frame it had when the hold began, the level's first (the start pose, standing by the board up on
+        // its tail, before the push off), written back each frame with the playing speed 0 (the person liked it over the push and roll)
+        static std::uint16_t held_animation = 0, held_frame = 0;
+        std::int16_t (&facing)[9] = g_arcade_facing.facing;
+        std::int16_t (&turned)[9] = g_arcade_facing.turned;
+        const Word skater = global_word(m_, 0x0056a960);
+        constexpr Word kOrientation = 0x2e58;
+        // the matrix and the physics' basis copied from its columns (FUN_0049c7d0, fixed_matrix.cpp retail_basis_from_matrix: +0x30f4 the third, +0x3100 the
+        // first, +0x310c the second, as words)
+        const auto put_facing = [&](Word self, const std::int16_t (&m)[9]) {
+            for (Word k = 0; k < 9; ++k) {
+                set_half_at(m_, self + kOrientation + 2 * k, static_cast<std::uint16_t>(m[k]));
+            }
+            constexpr Word kBasis[3] = {0x3100, 0x310c, 0x30f4};   // columns 0, 1, 2
+            for (Word column = 0; column < 3; ++column) {
+                for (Word row = 0; row < 3; ++row) {
+                    set_word_at(m_, self + kBasis[column] + 4 * row, static_cast<Word>(static_cast<std::int32_t>(m[row * 3 + column])));
+                }
+            }
+        };
+        if ((status == 0x41 || status == 0x42 || status == 0x43 || status == 0x45 || status == 0x46) && skater != 0) {
+            if (held_skater != skater) {
+                held_skater = skater;
+                for (Word k = 0; k < 3; ++k) {
+                    held[k] = word_at(m_, skater + 8 + 4 * k);
+                }
+                for (Word k = 0; k < 9; ++k) {
+                    facing[k] = static_cast<std::int16_t>(half_at(m_, skater + kOrientation + 2 * k));
+                }
+                held_animation = half_at(m_, skater + 0xf6);
+                held_frame = half_at(m_, skater + 0xf4);
+                const double angle = HostOptions::kArcadeTurn * (2.0 * 3.14159265358979323846 / 4096.0);
+                const std::int32_t c = static_cast<std::int32_t>(std::lround(std::cos(angle) * 4096.0));
+                const std::int32_t s = static_cast<std::int32_t>(std::lround(std::sin(angle) * 4096.0));
+                const std::int32_t r[9] = {c, 0, s, 0, 4096, 0, -s, 0, c};   // about y (the game's up is -y)
+                for (int row = 0; row < 3; ++row) {
+                    for (int column = 0; column < 3; ++column) {
+                        std::int32_t sum = 0;
+                        for (int k = 0; k < 3; ++k) {
+                            sum += facing[row * 3 + k] * r[k * 3 + column];
+                        }
+                        turned[row * 3 + column] = static_cast<std::int16_t>(sum / 4096);
+                    }
+                }
+            }
+            for (Word k = 0; k < 3; ++k) {
+                set_word_at(m_, skater + 0x4c + 4 * k, 0);
+                set_word_at(m_, skater + 8 + 4 * k, held[k]);
+            }
+            put_facing(skater, facing);
+            set_half_at(m_, skater + 0xf6, held_animation);
+            set_half_at(m_, skater + 0xf4, held_frame);
+            set_word_at(m_, skater + 0x108, 0);
+            g_arcade_facing.skater = skater;
+        } else {
+            held_skater = 0;
+            g_arcade_facing.skater = 0;
+        }
     }
     return 0;
 }
@@ -727,7 +822,21 @@ void CoreKit::game_display() {
     if (host_options().before_level_draw != nullptr) {   // (the host's, never retail's: host_options.hpp)
         host_options().before_level_draw();
     }
+    // Arcade (A3b): the skater's model drawn turned to the camera, its facing put back after (the camera and the physics never see the turn)
+    const Word turned_skater = host_options().arcade && host_options().arcade_menu_view ? g_arcade_facing.skater : 0;
+    const auto put_orientation = [&](const std::int16_t (&m)[9]) {
+        for (Word k = 0; k < 9; ++k) {
+            set_half_at(m_, turned_skater + 0x2e58 + 2 * k, static_cast<std::uint16_t>(m[k]));
+        }
+        engine(0x00461bf0, {turned_skater});
+    };
+    if (turned_skater != 0) {
+        put_orientation(g_arcade_facing.turned);
+    }
     display();
+    if (turned_skater != 0) {
+        put_orientation(g_arcade_facing.facing);
+    }
     if (global_word(m_, 0x0056a868) != 0) {
         engine(0x0048b620, {0x12, 0x12, 0x6e, global_word(m_, 0x0056a938) + 3, 0, 0, 0, 0});
     }

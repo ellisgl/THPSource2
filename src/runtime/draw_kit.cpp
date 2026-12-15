@@ -8,6 +8,7 @@
 #include "math_kit.hpp"
 #include "render_presentation.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -142,8 +143,6 @@ bool oversized(const OtHalVertex* vertices, std::uint32_t count) {
 void set_output(const Output& output) { g_output = output; }
 
 namespace {
-void (*g_ambience)(const weather_sound::Mix* mix) = nullptr;
-constexpr std::uint32_t kEffectsLevel = 0x0055fb3c;   // Options > Sound's effects level, 0..12 (standalone_options.cpp kSfxLevel; OT_SFX_LEVEL sets it)
 // Day to Night reads the run's clock as the HUD does (SkaterKit::handle_timer, Panel::display_holding); read only
 constexpr std::uint32_t kGameModeSelector = 0x00533f38;   // LevelEventGameModeSelector: 2 and 4 have no clock
 constexpr std::uint32_t kTimeless = 0x0056a89c;           // dword: no time limit
@@ -153,7 +152,6 @@ constexpr std::uint32_t kPlayerOneSkater = 0x0056a960;    // the player-one skat
 constexpr std::uint32_t kCompetitionHeat = 0x0055fe28 + 0xf4;   // byte: the competition object's heat, 0..2
 constexpr std::uint32_t kLevelRecords = 0x0053c240;       // 0x1ac bytes a level; +0x48 the contest byte (a competition's three 60-second heats)
 }  // namespace
-void set_ambience(void (*ambience)(const weather_sound::Mix* mix)) { g_ambience = ambience; }
 void set_presentation(const Presentation& presentation) {
     g_presentation = presentation;
     set_view_polygon_screen(presentation.screen_width, presentation.hud_width);
@@ -212,18 +210,16 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     sky_pending_ = false;
     backdrop_pending_ = false;
     precipitation_pending_ = false;
+    mist_pending_ = false;
+    split_mist_ = false;
     own_sky_hidden_ = false;
     shadow_fade_ = 1.0f;
     const atmosphere::State& state = atmosphere::state();
     if (!state.on || g_output.atmosphere == nullptr || global_word(m_, kSkaterCamera) == 0) {
-        if (state.on) {
-            ambience_scene(-1, 0);
-        }
         return;
     }
     const std::uint32_t level_number = global_word(m_, kCurrentLevel);
     if (level_number > 12) {
-        ambience_scene(-1, 0);
         return;
     }
     // the fog's own scale: a pixel's distance as a part of the far plane, which fog_level works out from the reciprocal depth (far edge / (span x yon scale) / rhw)
@@ -257,6 +253,9 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     }
     atmosphere::Scene scene = atmosphere::evaluate(state, static_cast<int>(level_number), clear & 0x00ffffffu, fog, scale);
     atmosphere_active_ = true;
+    atmo_fog_[0] = scene.look.fog[0];
+    atmo_fog_[1] = scene.look.fog[1];
+    atmo_fog_[2] = scene.look.fog[2];
     clear = scene.clear | (clear & 0xff000000u);
     // The camera's rotation, position and projection (they are the same at the first draw): the sky is placed by the rotation, the video gives a pixel its place in the world from
     // all of it (W4: lamp light on the ground). Read only; the game's words are not written.
@@ -288,8 +287,13 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     } else {
         scene.look.lit[3] = 0.0f;
     }
-    // W5: the level's cover map (stops the drops; W6: keeps the ground under a roof dry), read from the game's memory once a level
-    if (in_view && precipitation_wanted) {
+    // E9, ground mist: thick at dawn and in rain over the open ground; the player's strength (mist=) times the hour's and the weather's. Off (no mist=): nothing differs.
+    const float mist_amount = state.mist > 0.0f && g_output.video != nullptr && level_number != 9 && view != 0 && edges != 0
+                                  ? state.mist * atmosphere::mist_density(state, static_cast<int>(level_number))
+                                  : 0.0f;
+    const bool mist_wanted = mist_amount > 0.005f;
+    // W5: the level's cover map (stops the drops; W6: keeps the ground under a roof dry; E9: lays the mist on the ground), read from the game's memory once a level
+    if ((in_view && precipitation_wanted) || mist_wanted) {
         const std::uint32_t head = weather::environment_head(m_);
         if (!cover_.built() || head != cover_head_ || cover_level_ != static_cast<int>(level_number)) {
             if (weather::collect_cover(m_, cover_)) {   // an empty list (a load not done) is tried again next scene
@@ -339,7 +343,6 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         }
     }
     g_output.atmosphere(&scene.look);
-    ambience_scene(static_cast<int>(level_number), in_view ? view : 0);
     // W3: the sky and the shadow. The game's time runs while the pause menu is not up.
     if (global_word(m_, kPausedWord) == 0) {
         sky_seconds_ += framepacing::pacing().period_ticks / 60.0;
@@ -366,6 +369,29 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
         camera.near_depth = static_cast<float>(half_at(m_, edges + 8));
         precipitation_pending_ = camera.focal > 0.0f && camera.near_depth > 0.0f;
     }
+    if (mist_wanted) {
+        if (global_word(m_, kPausedWord) == 0) {
+            mist_seconds_ += framepacing::pacing().period_ticks / 60.0;
+        }
+        mist_.amount = mist_amount;
+        mist_.wind = state.wind;
+        mist_.seconds = mist_seconds_;
+        // the scene's light: a pale blue-grey at night to a soft white by day, a little warm at dawn in a clear sky
+        const float day = atmosphere::daylight(state, static_cast<int>(level_number));
+        const bool clear_sky = state.weather == atmosphere::kClear || state.weather == atmosphere::kSunny;
+        const float warm = clear_sky ? 0.08f * day * (1.0f - day) * 4.0f : 0.0f;
+        const float night[3] = {0.26f, 0.29f, 0.36f};
+        const float noon[3] = {0.84f, 0.85f, 0.87f};
+        for (int k = 0; k < 3; ++k) {
+            mist_.rgb[k] = night[k] + (noon[k] - night[k]) * day;
+        }
+        mist_.rgb[0] += warm;
+        mist_.rgb[2] -= warm;
+        if (cover_.built() && cover_level_ == static_cast<int>(level_number)) {
+            particle_camera(view, edges);
+            mist_pending_ = precipitation_camera_.focal > 0.0f && precipitation_camera_.near_depth > 0.0f;
+        }
+    }
     if (in_view && g_output.video != nullptr && !atmosphere::level_info(static_cast<int>(level_number)).indoor) {
         sky_view_ = seen;
         sky_pending_ = sky_view_.focal > 0.0f;
@@ -377,6 +403,10 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
     // the Split Screen: the passes wait for each view's viewport (split_view_begins), drawn there from that view's camera
     split_views_ = false;
     const std::uint32_t layout = global_word(m_, kSplitViewportMode);
+    if (mist_pending_ && host_options().split_screen && (layout == 1 || layout == 2)) {
+        split_mist_ = true;   // each view's own camera at its viewport (split_view_begins)
+        mist_pending_ = false;
+    }
     if (in_view && host_options().split_screen && (layout == 1 || layout == 2)) {
         split_views_ = true;
         split_layout_ = layout;
@@ -391,14 +421,17 @@ void DrawKit::atmosphere_scene(std::uint32_t fog_colour, std::uint32_t& clear) {
 }
 
 void DrawKit::split_view_ends() {
-    if (split_views_ && precipitation_pending_) {
+    if ((split_views_ || split_dust_ || split_mist_) && particles_pending()) {
         precipitation_pass();   // under the view's own viewport, against its own world
     }
 }
 
 void DrawKit::split_view_begins(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h) {
-    if (!split_views_ || g_output.video == nullptr) {
+    if ((!split_views_ && !look_split_ && !split_dust_ && !split_mist_) || g_output.video == nullptr) {
         return;
+    }
+    if (!split_views_) {
+        split_layout_ = global_word(m_, kSplitViewportMode);   // the look alone (no atmosphere): the layout as atmosphere_scene would have kept it
     }
     const std::int32_t screen_w = global_int(m_, kScreenWidth);
     const std::int32_t screen_h = global_int(m_, kScreenHeight);
@@ -417,6 +450,21 @@ void DrawKit::split_view_begins(std::int32_t x, std::int32_t y, std::int32_t w, 
     // the view's record and its viewport edges, as CoreKit::display handed them to M3D_BeginRenderView (render_stage)
     const std::uint32_t view = kSplitViews + index * kSplitViewStride;
     const std::uint32_t edges = kSplitViewportEdges + 0x18 * (2 * split_layout_ - 1 + index);
+    if (look_split_) {
+        look_view(view, edges);
+    }
+    if (split_dust_) {
+        particle_camera(view, edges);   // E7: this view's dust, from its camera (the rain's below fills the same camera the same way)
+        beams_.clear();
+        dust_pending_ = precipitation_camera_.focal > 0.0f && precipitation_camera_.near_depth > 0.0f;
+    }
+    if (split_mist_) {
+        particle_camera(view, edges);   // E9: this view's mist
+        mist_pending_ = precipitation_camera_.focal > 0.0f && precipitation_camera_.near_depth > 0.0f;
+    }
+    if (!split_views_) {
+        return;
+    }
     atmosphere::SkyView seen{};
     for (std::uint32_t k = 0; k < 9; ++k) {
         seen.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
@@ -460,35 +508,181 @@ void DrawKit::split_view_begins(std::int32_t x, std::int32_t y, std::int32_t w, 
     }
 }
 
-// W7: the weather's sound. How much open sky is around the camera comes from the cover map (a roof or a bridge above it: the rain is heard on it), from nine places within
-// 260 units of the camera, the middle counted twice; with no map for the level (overcast, a clear night) all is open. Read only.
-void DrawKit::ambience_scene(int level, std::uint32_t view) {
-    if (g_ambience == nullptr) {
+// The Graphical Enhancements' scene values (enhancedgraphics.md; video.h, OtHalLook), only while one of them is on: the level, the haze's colour (the level's fog colour, or
+// the atmosphere's graded one, lifted towards the sky's), its shape (atmosphere::haze_shape) and the sun at the hour shown, then the view's camera (look_view). Outside a level
+// the look says level -1 and the video changes nothing. In the Split Screen each view sends it again with its own camera (split_view_begins). Read only.
+void DrawKit::look_scene(std::uint32_t fog_colour, std::uint32_t clear, bool flat_screen) {
+    look_split_ = false;
+    if ((host_options().haze <= 0 && !host_options().lens) || g_output.look == nullptr) {
         return;
     }
-    weather_sound::Mix mix{};
-    mix.audible = weather_sound::audible(atmosphere::state());
-    if (level >= 0) {
-        float open = 1.0f;
-        if (view != 0 && cover_.built() && cover_level_ == level) {
-            const float x = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4)));
-            const float y = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8)));
-            const float z = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)));
-            float covered = 0.0f;
-            float weight = 0.0f;
-            for (int dz = -1; dz <= 1; ++dz) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    const float w = dx == 0 && dz == 0 ? 2.0f : 1.0f;
-                    covered += cover_.covered(x + 260.0f * static_cast<float>(dx), y, z + 260.0f * static_cast<float>(dz), 64.0f) ? w : 0.0f;
-                    weight += w;
-                }
-            }
-            open = 1.0f - covered / weight;
-        }
-        mix = weather_sound::mix(atmosphere::state(), level, open, global_int(m_, kEffectsLevel));
-        mix.paused = global_word(m_, kPausedWord) != 0;
+    look_ = OtHalLook{};
+    look_.level = -1;
+    const std::uint32_t level_number = global_word(m_, kCurrentLevel);
+    const std::uint32_t view = global_word(m_, kViewRecord);
+    const std::uint32_t edges = global_word(m_, kViewportEdges);
+    const atmosphere::HazeShape shape = atmosphere::haze_shape(static_cast<int>(level_number));
+    if (flat_screen || global_word(m_, kSkaterCamera) == 0 || level_number > 12 || view == 0 || edges == 0 || (!(shape.reach > 0.0f) && !host_options().lens)) {
+        g_output.look(&look_);
+        return;
     }
-    g_ambience(&mix);
+    look_.level = static_cast<int32_t>(level_number);
+    float sky[3];
+    float fog[3];
+    for (int k = 0; k < 3; ++k) {
+        sky[k] = static_cast<float>((clear >> (16 - 8 * k)) & 0xffu) / 255.0f;
+    }
+    if (atmosphere_active_) {
+        fog[0] = atmo_fog_[0];
+        fog[1] = atmo_fog_[1];
+        fog[2] = atmo_fog_[2];
+    } else if (fog_colour == 0x80000000u) {   // the level's fog is off: the sky's colour
+        fog[0] = sky[0];
+        fog[1] = sky[1];
+        fog[2] = sky[2];
+    } else {
+        const std::uint32_t shown = level(fog_colour);
+        for (int k = 0; k < 3; ++k) {
+            fog[k] = static_cast<float>((shown >> (16 - 8 * k)) & 0xffu) / 255.0f;
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        look_.haze[k] = fog[k] * 0.65f + sky[k] * 0.35f;
+    }
+    look_.haze[3] = shape.reach > 0.0f ? static_cast<float>(host_options().haze > 100 ? 100 : host_options().haze) / 100.0f : 0.0f;   // 0: no haze (off, or E3's lens alone)
+    look_.haze_shape[0] = shape.start;
+    look_.haze_shape[1] = shape.reach > 0.0f ? 1.0f / shape.reach : 0.0f;
+    look_.haze_shape[2] = shape.falloff;
+    look_.haze_shape[3] = shape.warmth;
+    const atmosphere::State& state = atmosphere::state();
+    const float hour = state.on && state.hour >= 0.0f ? state.hour : atmosphere::level_info(static_cast<int>(level_number)).own_hour;
+    const atmosphere::SkyBodies bodies = atmosphere::sky_bodies(hour, static_cast<int>(level_number));
+    look_sun_[0] = bodies.sun[0];
+    look_sun_[1] = bodies.sun[1];
+    look_sun_[2] = bodies.sun[2];
+    // up near the horizon at most a little, gone once it has set
+    look_.sun[3] = bodies.sun_elevation <= -2.0f ? 0.0f : bodies.sun_elevation >= 4.0f ? 1.0f : (bodies.sun_elevation + 2.0f) / 6.0f;
+    // E4b, the glow by the hour and the weather: warm and wide low in the sky, gone behind cloud, wider halos in wet air; the host's sky draws the bodies with a chosen hour
+    const float low = (25.0f - bodies.sun_elevation) / 21.0f;
+    look_.glow[0] = low < 0.0f ? 0.0f : low > 1.0f ? 1.0f : low;
+    look_.glow[1] = 1.0f;
+    look_.glow[2] = 1.0f;
+    if (atmosphere_active_ && state.on && state.hour >= 0.0f) {
+        const atmosphere::WeatherLook weather = atmosphere::weather_look(state);
+        const float cloud = weather.cloud * 1.25f;
+        look_.glow[1] = cloud > 1.0f ? 0.0f : 1.0f - cloud;
+        const float wet_air = weather.haze * 1.6f;
+        look_.glow[2] = 1.0f + (wet_air > 0.8f ? 0.8f : wet_air);
+        look_.glow[3] = atmosphere::level_info(static_cast<int>(level_number)).indoor ? 0.0f : 1.0f;
+    }
+    look_view(view, edges);
+    const std::uint32_t layout = global_word(m_, kSplitViewportMode);
+    look_split_ = host_options().split_screen && (layout == 1 || layout == 2);
+}
+
+// The look with this view's camera (its record and viewport edges), sent to the video
+void DrawKit::look_view(std::uint32_t view, std::uint32_t edges) {
+    float rot[9];
+    for (std::uint32_t k = 0; k < 9; ++k) {
+        rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
+    }
+    const float position[3] = {static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4))), static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8))),
+                               static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)))};
+    const float focal = static_cast<float>(half_at(m_, edges + 0xe));
+    const float near_depth = static_cast<float>(half_at(m_, edges + 8));
+    OtHalAtmosphere placed{};
+    OtHalLook look = look_;
+    if (!atmosphere::fill_view(placed, position, rot, focal, static_cast<float>(half_at(m_, edges + 0x10)), static_cast<float>(half_at(m_, edges + 0x12))) ||
+        !(near_depth > 0.0f)) {
+        look.level = -1;   // no way to place a pixel: no haze in this view
+    } else {
+        for (int k = 0; k < 4; ++k) {
+            look.view_pos[k] = placed.view_pos[k];
+            look.projection[k] = placed.projection[k];
+            for (int row = 0; row < 3; ++row) {
+                look.view_inv[row][k] = placed.view_inv[row][k];
+            }
+        }
+        look.projection[3] = near_depth / focal;
+        for (int row = 0; row < 3; ++row) {
+            look.sun[row] = rot[row * 3] * look_sun_[0] + rot[row * 3 + 1] * look_sun_[1] + rot[row * 3 + 2] * look_sun_[2];
+        }
+    }
+    look.serial = ++look_.serial;
+    g_output.look(&look);
+}
+
+// E7, ambient effects (enhancedgraphics.md): dust in the light beams of the indoor levels (not Skatepark Heaven's space), sun-lit dust in the open air of the outdoor ones,
+// with or without an atmosphere. The game's time runs
+// while the pause menu is not up. Read only.
+void DrawKit::ambient_scene(bool flat_screen) {
+    dust_pending_ = false;
+    split_dust_ = false;
+    beams_wanted_ = false;
+    beams_.clear();
+    if (host_options().ambient <= 0 || g_output.video == nullptr) {
+        return;
+    }
+    if (global_word(m_, kPausedWord) == 0) {
+        dust_seconds_ += framepacing::pacing().period_ticks / 60.0;
+    }
+    const std::uint32_t level_number = global_word(m_, kCurrentLevel);
+    const std::uint32_t view = global_word(m_, kViewRecord);
+    const std::uint32_t edges = global_word(m_, kViewportEdges);
+    if (flat_screen || global_word(m_, kSkaterCamera) == 0 || level_number > 12 || level_number == 9 || view == 0 || edges == 0) {
+        return;
+    }
+    const int level_index = static_cast<int>(level_number);
+    dust_.amount = static_cast<float>(host_options().ambient > 100 ? 100 : host_options().ambient) / 100.0f;
+    dust_.seconds = dust_seconds_;
+    dust_.light = 1.0f;
+    const atmosphere::State& state = atmosphere::state();
+    dust_.open = !atmosphere::level_info(level_index).indoor;
+    if (dust_.open) {
+        // the outdoor levels: sun-lit dust and pollen in the open air, at the hour shown (the level's own without an atmosphere); none at night, in rain or snow, thinner under cloud
+        const float hour = atmosphere_active_ && state.on && state.hour >= 0.0f ? state.hour : atmosphere::level_info(level_index).own_hour;
+        const atmosphere::SkyBodies bodies = atmosphere::sky_bodies(hour, level_index);
+        for (int k = 0; k < 3; ++k) {
+            dust_.sun[k] = bodies.sun[k];
+        }
+        dust_.light = bodies.sun_elevation <= -2.0f ? 0.0f : bodies.sun_elevation >= 10.0f ? 1.0f : (bodies.sun_elevation + 2.0f) / 12.0f;
+        if (atmosphere_active_ && state.on) {
+            const atmosphere::WeatherLook weather = atmosphere::weather_look(state);
+            dust_.light = weather.precipitation != 0 ? 0.0f : dust_.light * (1.0f - 0.8f * std::min(1.0f, weather.cloud));
+        }
+        if (!(dust_.light > 0.01f)) {
+            return;
+        }
+    } else {
+        if (atmosphere_active_ && state.on && state.hour >= 0.0f && atmosphere::level_info(level_index).sun_shafts) {
+            dust_.light = atmosphere::daylight(state, level_index);   // the Warehouse's sunbeams fade out at night, and their dust with them
+        }
+        beams_wanted_ = true;
+    }
+    const std::uint32_t layout = global_word(m_, kSplitViewportMode);
+    if (host_options().split_screen && (layout == 1 || layout == 2)) {
+        split_dust_ = true;   // each view's camera at its viewport (split_view_begins)
+        return;
+    }
+    particle_camera(view, edges);
+    dust_pending_ = precipitation_camera_.focal > 0.0f && precipitation_camera_.near_depth > 0.0f;
+}
+
+// The particle layer's camera from a view's record and viewport edges (as atmosphere_scene fills it for the rain)
+void DrawKit::particle_camera(std::uint32_t view, std::uint32_t edges) {
+    weather::Camera& camera = precipitation_camera_;
+    for (std::uint32_t k = 0; k < 9; ++k) {
+        camera.rot[k] = static_cast<float>(static_cast<std::int16_t>(half_at(m_, view + 0x74 + 2 * k))) / 4096.0f;
+    }
+    camera.position[0] = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 4)));
+    camera.position[1] = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 8)));
+    camera.position[2] = static_cast<float>(static_cast<std::int32_t>(word_at(m_, view + 0xc)));
+    camera.focal = static_cast<float>(half_at(m_, edges + 0xe));
+    camera.cx = static_cast<float>(half_at(m_, edges + 0x10));
+    camera.cy = static_cast<float>(half_at(m_, edges + 0x12));
+    camera.width = static_cast<float>(global_int(m_, kScreenWidth));
+    camera.height = static_cast<float>(global_int(m_, kScreenHeight));
+    camera.near_depth = static_cast<float>(half_at(m_, edges + 8));
 }
 
 // W3 follow-up: the sky behind the sky models, drawn right after the clear (before the sky models and everything else of the scene): a gradient by elevation from the clear colour
@@ -511,12 +705,50 @@ void DrawKit::backdrop_pass() {
 // W5: rain and snow: one alpha-blended list of triangles, depth-tested against the world (the game's reversed depth: a drop passes where it is nearer) and not written, drawn
 // before the 2D layer. Placed by the game's own camera words; not in the recorded stream, nothing of the game's memory written.
 void DrawKit::precipitation_pass() {
+    const bool rain = precipitation_pending_;
+    const bool dust = dust_pending_;
+    const bool mist = mist_pending_;
     precipitation_pending_ = false;
+    dust_pending_ = false;
+    mist_pending_ = false;
     if (g_output.video == nullptr || host_options().draws_muted) {
+        beams_.clear();
         return;
     }
     precipitation_vertices_.clear();
-    weather::build_precipitation(precipitation_, precipitation_camera_, &cover_, precipitation_vertices_);
+    particle_additive_.clear();
+    particles::Layer layer;
+    layer.precipitation = rain ? &precipitation_ : nullptr;
+    layer.cover = &cover_;
+    layer.dust = dust ? &dust_ : nullptr;
+    layer.beams = &beams_;
+    particles::build(layer, precipitation_camera_, precipitation_vertices_, particle_additive_);
+    beams_.clear();
+    if (mist) {
+        // E9: the ground mist, alone and first (behind the drops and the dust), blended and depth-tested as the drops are; OT_HAL_DRAW_SOFT has the GL backend fade it
+        // where it meets the ground
+        mist_vertices_.clear();
+        particles::build_mist(mist_, precipitation_camera_, cover_, mist_vertices_);
+        if (!mist_vertices_.empty()) {
+            OtHalDrawState soft{};
+            soft.texture = OT_HAL_INVALID_HANDLE;
+            soft.flags = OT_HAL_DRAW_BLEND | OT_HAL_DRAW_DEPTH_TEST | OT_HAL_DRAW_DEPTH_GREATER | OT_HAL_DRAW_SOFT;
+            soft.src_factor = OT_HAL_FACTOR_SRC_ALPHA;
+            soft.dst_factor = OT_HAL_FACTOR_INV_SRC_ALPHA;
+            soft.blend_op = OT_HAL_BLEND_OP_ADD;
+            g_output.video->draw(&soft, OT_HAL_TRIANGLES, mist_vertices_.data(), static_cast<std::uint32_t>(mist_vertices_.size()));
+        }
+    }
+    if (!particle_additive_.empty()) {
+        // E7: the dust, added (SRC_ALPHA, ONE) and depth-tested as the drops are
+        OtHalDrawState glow{};
+        glow.texture = OT_HAL_INVALID_HANDLE;
+        glow.flags = OT_HAL_DRAW_BLEND | OT_HAL_DRAW_DEPTH_TEST | OT_HAL_DRAW_DEPTH_GREATER;
+        glow.src_factor = OT_HAL_FACTOR_SRC_ALPHA;
+        glow.dst_factor = OT_HAL_FACTOR_ONE;
+        glow.blend_op = OT_HAL_BLEND_OP_ADD;
+        g_output.video->draw(&glow, OT_HAL_TRIANGLES, particle_additive_.data(), static_cast<std::uint32_t>(particle_additive_.size()));
+    }
     if (precipitation_vertices_.empty()) {
         return;
     }
@@ -542,7 +774,7 @@ void DrawKit::sky_pass() {
     if (!sky_vertices_.empty()) {
         OtHalDrawState state{};
         state.texture = OT_HAL_INVALID_HANDLE;
-        state.flags = OT_HAL_DRAW_BLEND;
+        state.flags = OT_HAL_DRAW_BLEND | OT_HAL_DRAW_SKY_LIGHT;   // E4b: the glow knows the sun, the moon and the stars by it
         state.src_factor = OT_HAL_FACTOR_ONE;
         state.dst_factor = OT_HAL_FACTOR_ONE;
         state.blend_op = OT_HAL_BLEND_OP_ADD;
@@ -602,12 +834,20 @@ void DrawKit::start_scene(std::uint32_t fog_colour, std::uint32_t clear_colour) 
     std::uint32_t graded_clear = clear;
     atmosphere_scene(fog_colour, graded_clear);
     const bool wide = g_presentation.hud_width > 0 && g_presentation.screen_width > g_presentation.hud_width;
-    const bool dark_sides = wide && !scene_projected_;
+    // a lone scene without a projected draw in play does not turn the haze and the sky off (a flash in School II, 2026-12-06)
+    flat_scenes_ = scene_projected_ ? 0 : (flat_scenes_ < kFlatScenes ? flat_scenes_ + 1 : kFlatScenes);
+    const bool flat_screen = flat_scenes_ >= kFlatScenes;
+    const bool dark_sides = wide && flat_screen;
+    look_scene(fog_colour, graded_clear, flat_screen);
+    ambient_scene(flat_screen);
     if (dark_sides) {
-        // the program's sky, sun and moon and the drops (atmosphere_scene, from the level's camera words, which a loading or goals screen keeps) would fill the black sides
+        // the program's sky, sun and moon and the drops (atmosphere_scene, from the level's camera words, which a loading or goals screen keeps) would fill the black sides,
+        // and so would the haze (look_scene sends no level for such a screen)
         backdrop_pending_ = false;
         sky_pending_ = false;
         precipitation_pending_ = false;
+        dust_pending_ = false;
+        mist_pending_ = false;
     }
     scene_projected_ = false;
     flat_next_ = false;
@@ -639,7 +879,7 @@ void DrawKit::present_frame() {
     s_.note("engine_004d40d0");
     (void)s_.value("engine_004d40d0");
     software_renderer_check();
-    if (precipitation_pending_) {
+    if (particles_pending()) {
         precipitation_pass();   // a scene with no 2D layer draw: the drops go last
     }
     if (g_output.video != nullptr) {
@@ -740,8 +980,13 @@ void DrawKit::emit(OtHalDrawState state, std::uint32_t topology, std::uint32_t c
         if (sky_pending_ && (atmosphere_class == OT_HAL_ATMOSPHERE_WORLD || atmosphere_class == OT_HAL_ATMOSPHERE_SKATER)) {
             sky_pass();
         }
-        if (precipitation_pending_ && flat_draw) {
+        if (particles_pending() && flat_draw) {
             precipitation_pass();
+        }
+        if (beams_wanted_ && !flat_draw && (state.flags & OT_HAL_DRAW_BLEND) != 0 && state.dst_factor == OT_HAL_FACTOR_ONE && fan_[0].z != 1.0f) {
+            // E7: an additive world draw is a beam for the dust; textured ones (Skate Street's, the Skate Park's) only when large, so a spark or a lamp's glow is not one
+            const float screen = static_cast<float>(global_int(m_, kScreenWidth)) * static_cast<float>(global_int(m_, kScreenHeight));
+            beams_.add(fan_, topology, count, screen * (state.texture == 0 ? 0.002f : 0.012f));
         }
         if (atmosphere_class == OT_HAL_ATMOSPHERE_SKY && own_sky_hidden_) {
             ++g_counters.draws;   // W10: the level's sky model is left out; the program's sky stands in (the recorded stream keeps it)

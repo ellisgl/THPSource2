@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn the ndjson of build/m10e/script_size_trace.py into the fixture of src/runtime/trick_script_size_trace_test.cpp.
+"""Turn the ndjson of scripts/play/capture/script_size_trace.py into the fixture of src/runtime/trick_script_size_trace_test.cpp.
 
 Retail's TrickScript_CommandSize (0x004bf6c0) and TrickScript_ReadWord (0x004be3c0), every distinct call of a level load
 (the walk of the player tables' scripts makes tens of thousands; the traced facts are the bytes at the command and the answer):
@@ -17,7 +17,6 @@ import json
 import sys
 from pathlib import Path
 
-
 PER_GROUP = 8
 
 
@@ -25,7 +24,7 @@ def main(out_path, trace_paths):
     rows = set()
     counts = {}
     for path in trace_paths:
-        for line in open(path):
+        for line in Path(path).read_text().splitlines(keepends=True):
             if not line.startswith("{"):
                 continue
             try:

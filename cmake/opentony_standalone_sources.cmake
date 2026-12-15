@@ -34,6 +34,7 @@ set(OPENTONY_STANDALONE_SOURCES
     "${_kits}/standalone_seams.cpp"
     "${_kits}/standalone_movie.cpp"
     "${_kits}/standalone_files.cpp"
+    "${_kits}/standalone_pieces.cpp"                # custom park editor pieces from a mod (runtime/custom_pieces.hpp)
     "${_kits}/standalone_surfaces.cpp"
     "${_kits}/standalone_platform.cpp"
     "${_kits}/standalone_music.cpp"                 # the custom soundtrack (docs/LAUNCHER.md): the player's Bink files in Mods\Music for the level songs
@@ -41,10 +42,10 @@ set(OPENTONY_STANDALONE_SOURCES
     "${_kits}/standalone_scores.cpp"                # the score file (docs/LAUNCHER.md, "Scores"): every finished run appended to OT_SCORES_FILE
     "${_kits}/standalone_stats.cpp"                 # the stats file (docs/LAUNCHER.md, "Stats"): every visit to a level appended to OT_STATS_FILE
     "${_kits}/standalone_challenge.cpp"             # the quick start's Goals Speed Run and Competition Session (docs/LAUNCHER.md, "Quick start")
+    "${_kits}/standalone_level_set.cpp"             # the level set (plans thps1.md): OT_LEVEL_SET=thps1 writes THPS1's rows, gaps and banks (runtime/level_set.hpp)
     "${_kits}/standalone_split.cpp"                 # the launcher's Split Screen (docs/LAUNCHER.md, "Split Screen"): two players' launch and devices
     "${_kits}/standalone_freelook.cpp"              # the free look's switches (runtime/free_look.hpp)
     "${_kits}/standalone_audio.cpp"
-    "${_kits}/standalone_ambience.cpp"              # W7 of the weather plan: the weather's sound (runtime/weather_sound.*) on the HAL
     "${_kits}/standalone_host.cpp"
     "${_kits}/standalone_boot.cpp"                  # 9: the cold boot
     "${_kits}/standalone_static_init_generated.cpp" # 9: scripts/static_init_transcribe.py
@@ -52,6 +53,8 @@ set(OPENTONY_STANDALONE_SOURCES
     "${_kits}/standalone_scenario.cpp"              # 10f: a Warehouse scenario (the retail capture's frontend bootstrap, input and frame recorder)
     "${OPENTONY_ROOT}/src/capture/win32/shared_buffer.cpp"   # 10f: the capture's own frame writer, so the wire layout is the retail recorder's
     "${OPENTONY_ROOT}/src/hooks/mod_overlay.cpp"    # the loose-file overlay of 5.2, in front of the file backend (standalone_files.cpp)
+    "${_launcher}/core/ini.cpp"                     # Arcade's Settings (kits/arcade_settings.hpp): THPSource2.ini read and written as the launcher does
+    "${_launcher}/core/settings.cpp"
 )
 
 # Phase 5.4a: the program that holds the guest memory and runs the standalone
@@ -92,6 +95,10 @@ set(OPENTONY_LAUNCHER_SOURCES
     "${_launcher}/core/bindings.cpp"
     "${_launcher}/core/iso9660.cpp"
     "${_launcher}/core/game_files.cpp"
+    "${_launcher}/core/inno_setup.cpp"
+    "${_launcher}/core/zip_archive.cpp"
+    "${_launcher}/core/lzma.cpp"
+    "${_launcher}/core/digest.cpp"
     "${_launcher}/core/png.cpp"
     "${_launcher}/core/true_colour.cpp"
     "${_launcher}/core/upscale.cpp"
@@ -104,7 +111,13 @@ set(OPENTONY_LAUNCHER_SOURCES
     "${_launcher}/app/upscale_task.cpp"
     "${_launcher}/app/update_task.cpp"
     "${_hal}/keymap.cpp"
+    "${_launcher}/app/build_stamp.cpp"
 )
+# build_stamp.cpp holds __DATE__/__TIME__ (the launcher's bottom-left corner): it recompiles whenever any launcher source or header changes,
+# so the stamp is the time the launcher's code was last built.
+file(GLOB_RECURSE _launcher_stamp_inputs CONFIGURE_DEPENDS "${_launcher}/*.cpp" "${_launcher}/*.hpp" "${_launcher}/*.h")
+list(REMOVE_ITEM _launcher_stamp_inputs "${_launcher}/app/build_stamp.cpp")
+set_source_files_properties("${_launcher}/app/build_stamp.cpp" PROPERTIES OBJECT_DEPENDS "${_launcher_stamp_inputs}")
 
 # Dear ImGui from the pinned source (re/config/imgui.yml)
 function(opentony_add_imgui source sdl3_include)

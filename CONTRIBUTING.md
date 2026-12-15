@@ -11,7 +11,7 @@ are in [docs/WORKING.md](docs/WORKING.md).
 ## Before you open a pull request
 
 - `./tony.sh verify --all` and `pytest -q` pass. Matching work must stay byte-identical.
-- `ruff check tony tests` is clean (ruff is pinned in `pyproject.toml`).
+- `ruff check tony tests scripts` is clean (ruff is pinned in `pyproject.toml`).
 - Match the line endings of the file you edit; do not re-save whole files with different endings.
 - Matching work follows [match/POLICY.md](match/POLICY.md).
 
@@ -22,5 +22,5 @@ game's memory and are ignored by git on purpose). Bring your own copy of the gam
 
 ## Bugs
 
-Use the bug report template: launcher version, game release, Windows version, what happened, and the logs (after a crash, the launcher's red panel has a
+Use the bug report template: launcher version, operating system, game release, what happened, and the logs (after a crash, the launcher's red panel has a
 **Report on GitHub** button that zips them and opens the form).

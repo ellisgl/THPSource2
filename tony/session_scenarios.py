@@ -54,7 +54,7 @@ PROCESS_IDENTITY_BLOCKS = {24, 587}
 
 # 7a: the Wine heap moves with the length of the environment block, 32 bytes per step of it, and so do the cells
 # that keep heap addresses (five pointers at 0x0055dce8..0x0055dd5c in block 3, two in block 23, the wrapper
-# pointers of blocks 24 and 587; `build/s3/exp_pad.py` swept the length and block 3's hash was a step function of it).
+# pointers of blocks 24 and 587; a sweep (exp_pad.py, lost) of the length and block 3's hash was a step function of it).
 # The runs of one matrix differ in four variables: the hooks selection (`none`, `all`, `fault:NAME`), the run
 # directory (the label), the stress switch (present or not) and the dump delivery. Before 7a nothing equalised
 # them, so a matrix passed or failed by where the steps fell relative to the invoking shell's own environment.
@@ -176,6 +176,10 @@ def session_run(label: str, document: dict[str, Any], variant: hooks.ParityVaria
         env.update(extra_env)
 
     exe = nocd_executable()
+    # the game's F9 screenshots (boot-options presses F9) stay in the game directory; nothing reads old ones (standalone_frame takes the run's new
+    # ones), and until 12-09 they piled up to 1.9 GB in each gate worker
+    for shot in exe.parent.glob("SCR[0-9][0-9][0-9][0-9][0-9].bmp"):
+        shot.unlink(missing_ok=True)
     cfg = load_yaml("re/config/wine.yml")["wine"]
     display = HeadlessDisplay(cfg, env)
     # the wrapper of tony.capture, but it ends when the probe writes session.done and has no 130 s cap

@@ -26,8 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tony.recovered_types import (  # noqa: E402
-    PRIMITIVE_SIZES,
+from tony.recovered_types import (
     TypeExpression,
     _expression_size,
     load_type_definitions,
@@ -250,7 +249,7 @@ def generate_views() -> str:
         taken: set[str] = set(RESERVED_MEMBERS)
         body: list[str] = []
 
-        def claim(*names: str) -> None:
+        def claim(*names: str, taken: set[str] = taken, name: str = name) -> None:
             for member in names:
                 if member in taken:
                     raise SystemExit(f"{name}: view member {member} is declared twice")
@@ -363,8 +362,9 @@ def inventory() -> str:
         "| Type | File | Kind | Size | Fields | Pointers | Asserted |",
         "|---|---|---|---|---|---|---|",
     ]
+    owners = type_files()
     for name, definition in definitions.items():
-        source = type_files()[name]
+        source = owners[name]
         if definition["kind"] == "alias":
             rows.append(f"| {name} | {source} | alias of {definition['target']} | | | | |")
             continue

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a retail font trace NDJSON (Phase 4.5 probe build/p45/font_trace.py: Font_Create
+"""Turn a retail font trace NDJSON (Phase 4.5 probe font_trace.py (lost; scripts/play/capture/*_trace.py are the pattern): Font_Create
 0x0044aea0 with Font_Parse's FontGlyph_ConstructImage 0x00456d10 calls, Font_Find 0x0044b000,
 Font_Unload 0x0044b0a0) into the compact text fixture consumed by
 src/assets/fnt_retail_trace_test.cpp.
@@ -30,7 +30,7 @@ from pathlib import Path
 
 
 def main(trace_path, pkr_path, out_path):
-    rows = [json.loads(line) for line in open(trace_path)]
+    rows = [json.loads(line) for line in Path(trace_path).read_text().splitlines(keepends=True)]
     lines = [
         "# retail font trace (Phase 4.5); see scripts/make_font_trace_fixture.py",
         f"Z {Path(pkr_path).stat().st_size}",

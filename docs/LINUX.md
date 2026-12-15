@@ -14,7 +14,8 @@ tar -xzf thpsource2-linux-x86_64.tar.gz -C ~/Games
 ~/Games/thpsource2-linux-x86_64/THPSource2
 ```
 
-The launcher finds or imports the game's files (an installed game, the disc folder or a disc image, through the desktop's file dialog), keeps every setting in
+The launcher finds or imports the game's files (an installed game, the disc folder, a disc image, an installer or a zip, through the desktop's file
+dialog or dropped on its window), keeps every setting in
 `Config/THPSource2.ini`, and PLAY starts the game, as on Windows (docs/PLAYING.md, docs/LAUNCHER.md). The game alone, without the launcher:
 
 ```bash
@@ -33,6 +34,7 @@ From a checkout (docs/BUILDING.md, section 1, for the venv), on any recent x86-6
 ```bash
 ./tony.sh setup linux                         # once: the Ubuntu 24.04 sysroot, SDL3 and FFmpeg (re/config/linux.yml), about 5 minutes
 ./tony.sh linux build                         # build/linux: THPSource2, opentony, opentony_spike, opentony_standalone.so, opentony_spike_video.so
+                                              # (incremental: 0.2 s with nothing changed; until 12-09 every build recompiled all 416 objects, 280 s: tony/linux.py _link_include)
 ./tony.sh release package --arch linux64      # build/release/thpsource2-linux-x86_64/ and .tar.gz (+ .sha256)
 ./tony.sh release install --arch linux64 --to ~/Games/thpsource2 [--game-files <game folder>]
 ./tony.sh linux smoke                         # the release, installed in build/linux-smoke, plays a Hangar quick start headless

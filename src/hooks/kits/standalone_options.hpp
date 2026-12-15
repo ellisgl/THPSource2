@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace opentony::kitdll {
@@ -18,7 +19,7 @@ struct Display {
 const Display& display();
 
 // The quick start's modes (OT_QUICK_MODE): unset a free skate; single, speedrun (a Goals Speed Run, standalone_challenge.cpp), competition (a Competition Session)
-enum class QuickMode { FreeSkate, Single, SpeedRun, Competition };
+enum class QuickMode { FreeSkate, Single, SpeedRun, Competition, Career };   // (Career: Arcade's CAREER only, ArcadeMode.md A11; as runtime arcade::Mode)
 
 struct GameOptions {
     float fog_scale = 0.0f;        // OT_FOG_DISTANCE: > 0 replaces VideoFogYonScale (the file's FOGSCALE percentage / 100 stops at 5; "off" is far beyond every level)
@@ -27,14 +28,14 @@ struct GameOptions {
     bool fov_fixed = false;        // OT_FOV=fixed: no widening of the view on a wide picture (the 4:3 view's horizontal angle for every shape); unset or "adjust": Hor+
     bool psx_textures = false;     // OT_PSX_TEXTURES=1: the PlayStation textures of the level files, not the PC port's replacement bitmaps
     bool psx_colour = false;       // OT_PSX_COLOR=1: a texture that is the PlayStation's own is drawn the PlayStation's way, texel x colour x 2 (drawkit::Presentation)
-    int autokick = -1;             // OT_AUTOKICK 0 | 1; -1 leaves the game's (on)
+    int autokick = -1;             // OT_AUTOKICK 0 off, 1 on, 2 on until a brake stops the skater (then off until an ollie or trick); -1 leaves the game's (on)
     int vibration = -1;            // OT_VIBRATION 0 | 1
     bool unlock_levels = false;    // OT_UNLOCK: a comma list of levels, skaters, cheats
     bool unlock_skaters = false;
     bool unlock_cheats = false;
     bool unlock_decks = false;     // OT_UNLOCK has decks: every character owns every deck of its Skate Shop set (the texture census reaches every deck picture)
     bool unlock_movies = false;    // OT_UNLOCK has movies: the Options > Movies list plays every movie (runtime/host_options.hpp)
-    int camera = 0;                // OT_CAMERA=2: each level starts on the game's second camera position (runtime/host_options.hpp)
+    int camera = 0;                // OT_CAMERA=1..5: the camera each level starts on (OT_REMEMBER_CAMERA: until the player picks another), 2 the game's second, 3..5 High, Low, Wide (OT_CAMERA_VIEWS only)
     int music_level = -1;          // OT_MUSIC_LEVEL / OT_SFX_LEVEL: the Options > Sound levels (0..10 as the menu shows them) the game starts with, whatever a save holds; -1 (unset) the game's
     int sfx_level = -1;
     int trick_tips = -1;           // OT_TRICK_TIPS 0 | 1: Options > Display Options > Trick Tips at the start of every launch, whatever a save holds; -1 (unset) the game's (on)
@@ -42,7 +43,6 @@ struct GameOptions {
     int quick_skater = -1;
     QuickMode quick_mode = QuickMode::FreeSkate;   // OT_QUICK_MODE=single | speedrun | competition
     bool quick_wait = false;       // OT_QUICK_WAIT=1 (the launcher, a single session or competition): the rules screen waits for the player's PLAY; unset, the quick start presses it
-    bool speed_run_cash = false;   // OT_SPEED_RUN_CASH=1: the speed run ends at all ten goals, the 100% goal (every cash icon) too; unset at the other nine
     int quick_look = -1;           // OT_QUICK_LOOK=0..3: the skater's style A to D; -1 the game's
     int frame_rate = 30;           // OT_FRAME_RATE: 30 (the game's, unset), 60 (F1: levels; the limiter waits one tick, the clock is exact in realtime), or 120, 144, 165, 240 (F2: a scene of 60 / rate ticks on the sub-tick clock; framepacing::pacing_for)
     bool max_stats = false;       // OT_MAX_STATS=1: every skater's ten stats at 10 when the quick start launches its level
@@ -52,14 +52,22 @@ struct GameOptions {
     char initials[4] = {'A', 'A', 'A', 0};
 };
 const GameOptions& game_options();
+// The player accepted three letters at a score entry (the game's table or Arcade's results): they become the initials every later entry starts from, in this run
+// (write_initials keeps them) and in the launcher's You > Initials ([Game] Initials of OPENTONY_SETTINGS, taken back after the run): the last used letters win
+void initials_entered(const std::string& letters);
 
 // A movie's sound follows the game's music level (Options > Sound), as an attenuation in millibels added to its HAL volume (audio.h: gain = 10 ^ (mb / 2000))
 std::int32_t movie_volume_offset_mb();                    // (standalone_movie.cpp)
 
 void read_freelook_options();   // the free look's switches (standalone_freelook.cpp), read once with the options
-void freelook_each_poll(bool connected, const std::int16_t axes[4]);   // every input poll, after the scripted input: player one's look stick (axes: lx ly rx ry)
+void freelook_each_poll(int player, bool connected, const std::int16_t axes[4]);   // every input poll, after the scripted input: a player's look stick (axes: lx ly rx ry)
 
 void options_after_load();      // the boot, after WINMAIN_LoadOptions has read the options file
+
+// The level set (OT_LEVEL_SET=thps1, standalone_level_set.cpp; runtime/level_set.hpp): 0 THPS2, 1 THPS1's nine levels as rows 0..8. apply writes the set's data (or
+// puts THPS2's back) and sets host_options().level_set; false when it cannot (the 32-bit build)
+bool level_set_apply(int set);
+int level_set_from_environment();
 // The calls that put the options to retail's defaults (Options_Init: the music at half, trick tips on) or to a save's (Career_ApplyLoadedSave): the launcher's go back after them
 constexpr bool is_options_reset(std::uint32_t address) { return address == 0x00413f70 || address == 0x004165d0; }
 void options_after_options_reset();
@@ -88,12 +96,22 @@ int options_choose_skater(int skater, int look);
 //                             and the career's own contests, read only)
 //   challenge_shutdown        the program ends (the quick start's Quit): a result not yet written is
 void challenge_prepare_level();
+void challenge_unmake_contest();   // Arcade: the contest byte an OPEN competition set is cleared (before a level set swap, and at the next pick)
 bool challenge_watches(std::uint32_t address);
 void challenge_before_call(std::uint32_t address);
 void challenge_each_poll();
 void challenge_shutdown();
+// Arcade's CAREER (ArcadeMode.md A11; kits/arcade_career.hpp): a level's state in its chain (0 locked, 1 open, 2 complete), the line under CAREER's list, and the
+// run just ended (the level's goals now, of how many, how many the run added, the level it opened or -1): false when the last run was not a CAREER run
+int career_state(int level);
+std::string career_text(int level);
+std::string career_cash_text();   // CAREER's CASH line: this skater's career cash of the whole career's (arcade_career.hpp)
+bool career_result(int& got, int& total, int& fresh, int& opened);
 std::uint32_t quick_front_mode();   // the shell's game mode for the quick start's mode: 1 career, 2 free skate, 3 single session
 bool speed_run_level(int level);    // the level has goals a speed run can finish: Hangar, School II, New York City, Venice Beach, Philadelphia
+// the cash speed runs earned and gave back (never kept in the career record, so it adds to no career's cash) for that character since the game started: the
+// stats add it to the record's all-cash-earned word, so the launcher's stats and progress still count it
+std::uint32_t speed_run_cash_taken(std::int32_t character);
 
 // PCInput_ActuatorOn(port, duration, motor, strength) / PCInput_ActuatorOff on the HAL's pad
 void options_rumble(std::uint32_t port, std::uint32_t duration, std::uint32_t motor, std::uint32_t strength);

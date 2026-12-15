@@ -1,5 +1,7 @@
 #include "settings.hpp"
 
+#include "../../speed_run_levels.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -11,6 +13,11 @@
 namespace thpsource2 {
 
 namespace {
+
+// [Game] Autokick in the file: 0 off, 1 on, 2 the old "Game setting" (the in-game page, now disabled: on, the game's default), 3 on until stopped (Settings 2)
+int autokick_from_ini(int stored) {
+    return stored == 0 ? 0 : stored == 3 ? 2 : 1;
+}
 constexpr const char* kWindow = "Window";
 constexpr const char* kGraphics = "Graphics";
 constexpr const char* kGamepad = "Gamepad";
@@ -20,7 +27,7 @@ constexpr const char* kSound = "Sound";
 constexpr const char* kAtmosphere = "Atmosphere";
 constexpr const char* kHotkeysSection = "Hotkeys";
 constexpr const char* kSplitScreen = "SplitScreen";   // the Split Screen page's choices
-constexpr const char* kPlayer2 = "Player2";           // player two's device and second key set (Controls > Player 2)
+constexpr const char* kPlayer2 = "Player2";           // player two's device and second key set (Controls > Players)
 }  // namespace
 
 const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
@@ -28,9 +35,10 @@ const std::array<HotkeyInfo, kHotkeyCount> kHotkeys = {{
     {"Retry", "Retry", "RETRY", "Restart the current run."},
     {"Quit to launcher", "Quit", "QUIT", "Quit to the launcher."},
     {"Toggle fullscreen", "Fullscreen", "FULLSCREEN", "Toggle fullscreen."},
-    {"Hour back", "HourBack", "HOUR_BACK", "Move the time of day back. Quick Start or Split Screen with time or weather only."},
-    {"Hour forward", "HourForward", "HOUR_FORWARD", "Move the time of day forward. Quick Start or Split Screen with time or weather only."},
-    {"Next weather", "Weather", "WEATHER", "Cycle the weather. Quick Start or Split Screen with time or weather only."},
+    {"Hour back", "HourBack", "HOUR_BACK", "Move the time of day back. With a time of day or weather chosen."},
+    {"Hour forward", "HourForward", "HOUR_FORWARD", "Move the time of day forward. With a time of day or weather chosen."},
+    {"Next weather", "Weather", "WEATHER", "Cycle the weather. With a time of day or weather chosen."},
+    {"Next track", "NextTrack", "NEXT_TRACK", "Skip to the next music track."},
 }};
 
 HotkeyBinding default_hotkey(Hotkey which) {
@@ -59,6 +67,9 @@ HotkeyBinding default_hotkey(Hotkey which) {
     case Hotkey::Weather:
         binding.key = 0x35;   // /
         break;
+    case Hotkey::NextTrack:
+        binding.key = 0x31;   // N
+        break;
     }
     return binding;
 }
@@ -86,25 +97,23 @@ std::string hotkey_env_value(const HotkeyBinding& binding) {
 
 // the multiples are of each level's own fog distance (the PlayStation's, OT_FOG_DISTANCE 100)
 const std::array<FogOption, 5> kFogOptions = {{
-    {"PlayStation (1x)", 100},
+    {"PSX (1x)", 100},
     {"PC (1.5x)", 150},
     {"Dreamcast (2.75x)", 275},
     {"Far (5x)", 500},
-    {"Off (no fog)", kFogOffDistance},
+    {"Unlimited (no fog)", kFogOffDistance},
 }};
 
-const std::array<const char*, 4> kDetailOptions = {"Original", "2x", "4x", "Maximum"};
-const std::array<int, 4> kDetailValues = {100, 200, 400, kDetailMaxDistance};
-const std::array<const char*, 3> kInternalResolutionOptions = {"PlayStation (512 x 240)", "PC (640 x 480)", "Native"};
+const std::array<const char*, 3> kInternalResolutionOptions = {"PSX (512 x 240)", "PC (640 x 480)", "Native"};
 const std::array<const char*, 2> kTextureFilterOptions = {"Sharp", "Smooth"};
 const std::array<const char*, 6> kAnisotropyOptions = {"Off", "Trilinear", "2x", "4x", "8x", "16x"};
 const std::array<int, 6> kAnisotropyValues = {0, 1, 2, 4, 8, 16};
-const std::array<const char*, 5> kSupersampleOptions = {"Off", "1.5x", "2x", "3x", "4x"};
-const std::array<int, 5> kSupersampleValues = {100, 150, 200, 300, 400};
+const std::array<const char*, 3> kSupersampleOptions = {"Off", "1.5x", "2x"};
+const std::array<int, 3> kSupersampleValues = {100, 150, 200};
 const std::array<const char*, 5> kAspectOptions = {"Auto", "4:3", "16:9", "16:10", "21:9"};
 const std::array<const char*, 4> kScalingOptions = {"Clean", "Sharp pixels", "Nearest pixels", "CRT"};
 const std::array<const char*, 3> kAmbientOcclusionOptions = {"Off", "Low", "High"};
-const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Game setting"};
+const std::array<const char*, 3> kSwitchOptions = {"Off", "On", "Use in-game option"};
 const std::array<const char*, kSplitModeCount> kSplitModeNames = {"Free Skate", "Trick Attack", "Graffiti", "Tag", "Horse", "Combo Duel", "Gap Hunt"};
 const std::array<int, kSplitModeCount> kSplitModeValues = {4, 5, 8, 9, 7, 5, 5};
 const std::array<const char*, kSplitModeCount> kSplitModeWords = {"4", "5", "8", "9", "7", "combo", "gaps"};
@@ -195,15 +204,58 @@ std::string split_device_clash(const Settings& s) {
     const int one = player_one_pad(s.player_one_device);
     const int two = player_two_pad(s.player_two_device);
     if (one >= 0 && one == two) {
-        return std::string("Both players are on Controller ") + std::to_string(one + 1) + ". Choose another device for player 2 in Settings > Controls > Player 2.";
+        return std::string("Both players are on Controller ") + std::to_string(one + 1) + ". Choose another device for player 2 in Settings > Controls > Players.";
     }
     return "";
 }
 
 const std::array<const char*, 13> kLevelNames = {"The Hangar", "School II", "Marseille", "NY City", "Venice Beach", "Skatestreet", "Philadelphia",
-                                                 "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Vans Skatepark", "Warehouse"};
-const std::array<const char*, 6> kTimeOfDayNames = {"Default (off)", "Morning", "Midday", "Sunset", "Night", "Day to Night Transition"};
-const std::array<const char*, 5> kWeatherNames = {"Default (off)", "Overcast", "Rainy", "Snowy", "Clear"};
+                                                 "The Bullring", "Chopper Drop", "Skatepark Heaven", "Downhill Jam", "Skatepark Chicago", "Warehouse"};
+const std::array<int, 19> kSplitLevelIds = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22};
+const std::array<const char*, 19> kSplitLevelNames = {"The Hangar",      "School II",      "Marseille",      "NY City",          "Venice Beach",
+                                                      "Skatestreet",     "Philadelphia",   "The Bullring",   "Chopper Drop",     "Skatepark Heaven",
+                                                      "THPS1 Warehouse", "THPS1 School",  "THPS1 Mall",       "THPS1 Skatepark Chicago",
+                                                      "THPS1 Downtown",  "THPS1 Downhill Jam", "THPS1 Burnside", "THPS1 Streets", "THPS1 Roswell"};
+int split_level_index(int id) {
+    for (std::size_t k = 0; k < kSplitLevelIds.size(); ++k) {
+        if (kSplitLevelIds[k] == id) {
+            return static_cast<int>(k);
+        }
+    }
+    return 0;
+}
+int split_level_id(int stored) {
+    if (stored == 10) {
+        return kSplitThps1First + 5;   // Downhill Jam: THPS1's row 5
+    }
+    if (stored == 11) {
+        return kSplitThps1First + 3;   // Skatepark Chicago: THPS1's, row 3
+    }
+    if (stored == 12) {
+        return kSplitThps1First;   // Warehouse: THPS1's row 0
+    }
+    return kSplitLevelIds[static_cast<std::size_t>(split_level_index(stored))];
+}
+const char* split_level_name(int id) {
+    for (std::size_t k = 0; k < kSplitLevelIds.size(); ++k) {
+        if (kSplitLevelIds[k] == id) {
+            return kSplitLevelNames[k];
+        }
+    }
+    return id >= 0 && id < static_cast<int>(kLevelNames.size()) ? kLevelNames[static_cast<std::size_t>(id)] : "?";
+}
+const std::array<const char*, 6> kTimeOfDayNames = {"Level default", "Dawn", "Midday", "Sunset", "Night", "Day to Night Transition"};
+const std::array<const char*, 7> kArcadeTimeNames = {"Level default", "Dawn", "Midday", "Sunset", "Night", "Fast Cycle", "Real Time"};
+void copy_arcade_keys(Settings& to, const Settings& from) {
+    to.quick_skater = from.quick_skater;
+    to.quick_look = from.quick_look;
+    to.shuffle_skater = from.shuffle_skater;
+    to.arcade_time_of_day = from.arcade_time_of_day;
+    to.arcade_weather = from.arcade_weather;
+    to.arcade_shuffle_time_of_day = from.arcade_shuffle_time_of_day;
+    to.arcade_shuffle_weather = from.arcade_shuffle_weather;
+}
+const std::array<const char*, 5> kWeatherNames = {"Level default", "Overcast", "Rainy", "Snowy", "Clear"};
 void shuffle_quick_start(Settings& s, std::uint32_t random) {
     // a small mixer of its own (splitmix32): every pick its own draw from the one number
     const auto draw = [&random](int count) {
@@ -243,8 +295,8 @@ void shuffle_quick_start(Settings& s, std::uint32_t random) {
     }
 }
 
-void shuffle_split_screen(Settings& s, std::uint32_t random) {
-    // the Split Screen page's Shuffle boxes for its time of day and weather (its level is picked by the page's Start itself), drawn as shuffle_quick_start draws
+void shuffle_atmosphere(Settings& s, std::uint32_t random) {
+    // the home page's time of day and weather Shuffle boxes for a launch that is not a Quick Start (Career, Split Screen), drawn as shuffle_quick_start draws
     const auto draw = [&random](int count) {
         random += 0x9e3779b9u;
         std::uint32_t z = random;
@@ -253,16 +305,16 @@ void shuffle_split_screen(Settings& s, std::uint32_t random) {
         z ^= z >> 16;
         return static_cast<int>(z % static_cast<std::uint32_t>(count));
     };
-    if (s.split_shuffle_time_of_day) {
-        s.split_time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
+    if (s.shuffle_time_of_day) {
+        s.time_of_day = draw(static_cast<int>(kTimeOfDayNames.size()));
     }
-    if (s.split_shuffle_weather) {   // never Default (off)
-        s.split_weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
+    if (s.shuffle_weather) {   // never Default (off)
+        s.weather = 1 + draw(static_cast<int>(kWeatherNames.size()) - 1);
     }
 }
 
 float time_of_day_hour(int time_of_day) {
-    static constexpr float kHours[6] = {-1.0f, 6.0f, 12.5f, 19.5f, 23.5f, 6.0f};   // between the stops of runtime/atmosphere.cpp (Morning and Sunset as set with the hour keys, 2026-12-05); Day to Night starts at Morning
+    static constexpr float kHours[6] = {-1.0f, 6.0f, 12.5f, 19.0f, 23.5f, 6.0f};   // between the stops of runtime/atmosphere.cpp (Morning as set with the hour keys, 2026-12-05; Sunset one [ tap before the 19.5 stop, 2026-12-07); Day to Night starts at Morning
     return time_of_day >= 0 && time_of_day < 6 ? kHours[time_of_day] : -1.0f;
 }
 const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", "Steve Caballero", "Kareem Campbell", "Rune Glifberg", "Eric Koston", "Bucky Lasek",
@@ -273,7 +325,14 @@ const std::array<const char*, 20> kSkaterNames = {"Tony Hawk", "Bob Burnquist", 
 bool skater_is_custom(int skater) { return skater >= 13 && skater <= 16; }
 bool quick_skater_offered(int skater) { return skater >= 0 && skater < static_cast<int>(kSkaterNames.size()) && skater != 16; }
 
-bool speed_run_level(int level) { return level == 0 || level == 1 || level == 3 || level == 4 || level == 6; }
+bool speed_run_level(int level) { return opentony::speed_run_level(level); }
+bool board_speed_run_level(int level) {
+    if (level >= 14 && level < 23) {   // scores.hpp kThps1First..kBoardLevelCount
+        const int row = level - 14;
+        return row != 3 && row != 6 && row != 8;   // arcade_lists.hpp thps1_contest_row
+    }
+    return speed_run_level(level);
+}
 
 int skater_style_count(int skater) { return skater == 0 ? 3 : skater == 19 ? 4 : skater_is_custom(skater) ? 1 : 2; }   // a created skater has one look, its own
 
@@ -295,13 +354,10 @@ int anisotropy_option_index(int value) {
     return static_cast<int>(kAnisotropyValues.size() - 1);
 }
 
-int detail_option_index(int value) {
-    for (std::size_t k = 0; k < kDetailValues.size(); ++k) {
-        if (kDetailValues[k] == value) {
-            return static_cast<int>(k);
-        }
-    }
-    return static_cast<int>(kDetailValues.size() - 1);
+// the fog sets object detail too: the PlayStation and PC fog keep the game's own distances (100: its pop-in and rougher models, as the originals),
+// any farther fog or none draws every object at full detail as far as it can (OT_DETAIL_DISTANCE=max)
+int detail_distance_for_fog(int fog_distance) {
+    return fog_distance <= 150 ? 100 : kDetailMaxDistance;
 }
 
 bool frame_rate_judders(int frame_rate, int vsync, float refresh_hz) {
@@ -339,11 +395,10 @@ Settings default_settings() {
     return Settings{};
 }
 
-const std::array<const char*, kPresetCount> kPresetNames = {"Enhanced", "Original PC", "Original PlayStation"};
+const std::array<const char*, kPresetCount> kPresetNames = {"Enhanced", "Original PC", "Original PSX"};
 
 void copy_preset_options(const Settings& from, Settings& to) {
     to.aspect = from.aspect;
-    to.hud_anchor = from.hud_anchor;
     to.hud_size = from.hud_size;
     to.grind_meter = from.grind_meter;
     to.music_now_playing = from.music_now_playing;
@@ -360,7 +415,6 @@ void copy_preset_options(const Settings& from, Settings& to) {
     to.psx_colour = from.psx_colour;
     to.use_psx_textures = from.use_psx_textures;
     to.fog_distance = from.fog_distance;
-    to.detail_distance = from.detail_distance;
     to.psx_dither = from.psx_dither;
     to.ambient_occlusion = from.ambient_occlusion;
     to.true_colour = from.true_colour;
@@ -368,17 +422,18 @@ void copy_preset_options(const Settings& from, Settings& to) {
     to.camera_stick = from.camera_stick;
     to.autokick = from.autokick;
     to.vibration = from.vibration;
-    to.default_camera = from.default_camera;
+    to.camera_views = from.camera_views;
+    to.remember_camera = from.remember_camera;
     to.play_movies = from.play_movies;
 }
 
 namespace {
 // the preset options as compared: the fog by the option it shows (a distance beyond the last is Off), every other value as it is
 auto preset_options(const Settings& s) {
-    return std::make_tuple(s.aspect, s.hud_anchor, s.hud_size, s.grind_meter, s.music_now_playing, s.frame_rate, s.internal_resolution, s.msaa,
+    return std::make_tuple(s.aspect, s.hud_size, s.grind_meter, s.music_now_playing, s.frame_rate, s.internal_resolution, s.msaa,
                            s.smooth_cutouts, s.supersample, s.texture_filter, s.anisotropy, s.sharp_hud, s.scaling, s.crt_curve, s.psx_colour, s.use_psx_textures,
-                           fog_option_index(s.fog_distance), s.detail_distance, s.psx_dither, s.ambient_occlusion, s.true_colour, s.upscaled_textures, s.camera_stick,
-                           s.autokick, s.vibration, s.default_camera, s.play_movies);
+                           fog_option_index(s.fog_distance), s.psx_dither, s.ambient_occlusion, s.true_colour, s.upscaled_textures, s.camera_stick,
+                           s.autokick, s.vibration, s.camera_views, s.remember_camera, s.play_movies);
 }
 
 // The keys of THPSource2.ini that hold the preset options, with their sections: a custom preset in Config\Presets.ini keeps these under its own section
@@ -387,12 +442,59 @@ struct PresetKey {
     const char* key;
 };
 constexpr PresetKey kPresetKeys[] = {
-    {kWindow, "FrameRate"},          {kWindow, "Aspect"},           {kWindow, "HudAnchor"},          {kWindow, "HudSize"},
+    {kWindow, "FrameRate"},          {kWindow, "Aspect"},           {kWindow, "HudSize"},
     {kGraphics, "PSXColor"},         {kGraphics, "MSAA"},           {kGraphics, "SmoothCutouts"},    {kGraphics, "Supersample"},   {kGraphics, "Scaling"},         {kGraphics, "CrtCurve"},
-    {kGraphics, "UsePSXTextures"},   {kGraphics, "FogDistance"},    {kGraphics, "DetailDistance"},   {kGraphics, "TextureFilter"}, {kGraphics, "Anisotropy"},
+    {kGraphics, "UsePSXTextures"},   {kGraphics, "FogDistance"},    {kGraphics, "TextureFilter"}, {kGraphics, "Anisotropy"},
     {kGraphics, "SharpHud"},         {kGraphics, "UpscaledTextures"}, {kGraphics, "TrueColour"},     {kGraphics, "PSXDither"},     {kGraphics, "AmbientOcclusion"},
-    {kGraphics, "InternalResolution"}, {kGamepad, "CameraStick"},   {kGame, "Autokick"},             {kGame, "Vibration"},         {kGame, "DefaultCamera"},
+    {kGraphics, "InternalResolution"}, {kGamepad, "CameraStick"},   {kGame, "Autokick"},             {kGame, "Vibration"},         {kGame, "CameraViews"},     {kGame, "RememberCamera"},
     {kGame, "GrindMeter"},           {kSound, "MusicNowPlaying"},   {kLauncher, "PlayMovies"},
+};
+
+// The extras of a player's preset (CustomPreset::extras, in this order): what a built-in preset leaves alone. Each is a field of Settings with its THPSource2.ini key
+struct PresetExtra {
+    const char* section;
+    const char* key;
+    void (*copy)(const Settings& from, Settings& to);
+    bool (*same)(const Settings& a, const Settings& b);
+};
+template <auto Member>
+constexpr PresetExtra extra(const char* section, const char* key) {
+    return PresetExtra{section, key, [](const Settings& from, Settings& to) { to.*Member = from.*Member; },
+                       [](const Settings& a, const Settings& b) { return a.*Member == b.*Member; }};
+}
+constexpr PresetExtra kPresetExtras[kPresetExtraCount] = {
+    extra<&Settings::show_fps>(kGame, "ShowFPS"),
+    extra<&Settings::hud_score>(kGame, "HudScore"),
+    extra<&Settings::hud_clock>(kGame, "HudClock"),
+    extra<&Settings::hud_switch_icon>(kGame, "HudSwitchIcon"),
+    extra<&Settings::hud_trick_string>(kGame, "HudTrickString"),
+    extra<&Settings::hud_manual_meter>(kGame, "HudManualMeter"),
+    extra<&Settings::trick_tips>(kGame, "TrickTips"),
+    extra<&Settings::new_gap_message>(kGame, "NewGapMessage"),
+    extra<&Settings::time_of_day>(kAtmosphere, "TimeOfDay"),
+    extra<&Settings::weather>(kAtmosphere, "Weather"),
+    extra<&Settings::shuffle_time_of_day>(kAtmosphere, "ShuffleTimeOfDay"),
+    extra<&Settings::shuffle_weather>(kAtmosphere, "ShuffleWeather"),
+    extra<&Settings::haze>(kGraphics, "Haze"),
+    extra<&Settings::film_grain>(kGraphics, "FilmGrain"),
+    extra<&Settings::film_grain_strength>(kGraphics, "FilmGrainStrength"),
+    extra<&Settings::vignette_strength>(kGraphics, "VignetteStrength"),
+    extra<&Settings::night_lights>(kGraphics, "NightLights"),
+    extra<&Settings::glow>(kGraphics, "Glow"),
+    extra<&Settings::glow_strength>(kGraphics, "GlowStrength"),
+    extra<&Settings::sun_shafts>(kGraphics, "SunShafts"),
+    extra<&Settings::sun_shafts_strength>(kGraphics, "SunShaftsStrength"),
+    extra<&Settings::ambient_effects>(kGraphics, "AmbientEffects"),
+    extra<&Settings::ambient_effects_amount>(kGraphics, "AmbientEffectsAmount"),
+    extra<&Settings::ground_mist>(kGraphics, "GroundMist"),
+    extra<&Settings::ground_mist_strength>(kGraphics, "GroundMistStrength"),
+    extra<&Settings::music_level>(kSound, "MusicLevel"),
+    extra<&Settings::sfx_level>(kSound, "SfxLevel"),
+    extra<&Settings::custom_music>(kSound, "CustomMusic"),
+    extra<&Settings::music_shuffle>(kSound, "MusicShuffle"),
+    extra<&Settings::music_include_default>(kSound, "MusicIncludeDefault"),
+    extra<&Settings::music_folders_off>(kSound, "MusicFoldersOff"),
+    extra<&Settings::arcade_menu_soundtrack>(kSound, "ArcadeMenuSoundtrack"),
 };
 }  // namespace
 
@@ -403,15 +505,14 @@ void apply_preset(Settings& s, int preset, bool upscaled_available) {
     // Display: Enhanced the window's own shape and the HUD at the edges, 60 fps (every display holds it) and the song title; the originals 4:3, the
     // HUD at the game's own size and 30 fps; none of them shows the balance meter (a player can tick it)
     s.aspect = enhanced ? 0 : 1;
-    s.hud_anchor = enhanced;
     s.hud_size = enhanced ? 0 : 100;
     s.grind_meter = false;
     s.music_now_playing = enhanced;
     s.frame_rate = enhanced ? 60 : 30;
     // Graphics: Enhanced everything at its most but supersampling (off: 2x took a laptop i5-8250U from 60 to 15 fps), with the PC's sharper textures (the upscaled set once it has been made); Original PC as it ran (640 x 480, PC
-    // colour and fog); Original PlayStation the console on a TV (512 x 240, its own textures unfiltered, its colour, fog and dither, through the CRT)
+    // colour and fog); Original PSX the console on a TV (512 x 240, its own textures unfiltered, its colour, fog and dither, through the CRT)
     s.internal_resolution = enhanced ? 2 : psx ? 0 : 1;
-    s.msaa = enhanced ? 4 : 0;
+    s.msaa = enhanced ? 2 : 0;
     s.smooth_cutouts = enhanced;
     s.supersample = 100;
     s.texture_filter = psx ? 0 : 1;
@@ -422,17 +523,51 @@ void apply_preset(Settings& s, int preset, bool upscaled_available) {
     s.psx_colour = preset != 1;
     s.use_psx_textures = psx;
     s.fog_distance = enhanced ? kFogOffDistance : psx ? 100 : 150;
-    s.detail_distance = enhanced ? kDetailMaxDistance : 100;
     s.psx_dither = psx;
     s.ambient_occlusion = enhanced ? 2 : 0;
     s.true_colour = enhanced;
     s.upscaled_textures = enhanced && upscaled_available;
-    // Gameplay: neither original had the camera stick, and their own menus keep autokick and vibration; none of them plays the intro movies
+    // Gameplay: neither original had the camera stick; Enhanced autokick on until a brake stops the skater, the originals plain on; every preset plays the intro movies
     s.camera_stick = enhanced;
-    s.autokick = enhanced ? 1 : 2;
+    s.autokick = enhanced ? 2 : 1;
     s.vibration = enhanced ? 1 : 2;
-    s.default_camera = 0;
-    s.play_movies = false;
+    s.camera_views = enhanced ? 1 : 0;   // the originals the game's two cameras (Classic), Enhanced all five (Extended)
+    s.remember_camera = enhanced;        // the originals start every run on the game's first camera, as retail
+    s.play_movies = true;
+    // The originals are vanilla: no FPS counter, no new gap message, none of the added picture effects, the level's own time of day and weather
+    if (!enhanced) {
+        s.show_fps = false;
+        s.new_gap_message = false;
+        s.haze = s.film_grain = s.glow = s.sun_shafts = s.ambient_effects = s.ground_mist = false;
+        s.time_of_day = 0;
+        s.weather = 0;
+        s.shuffle_time_of_day = s.shuffle_weather = false;
+    } else {
+        // Enhanced: the new gap message and every picture effect on, at the strengths THPSource2.ini holds
+        s.new_gap_message = true;
+        s.haze = s.film_grain = s.glow = s.sun_shafts = s.ambient_effects = s.ground_mist = true;   // not night_lights: INI only until ready
+    }
+}
+
+void apply_custom_preset(Settings& settings, const CustomPreset& preset) {
+    copy_preset_options(preset.values, settings);
+    for (std::size_t k = 0; k < kPresetExtraCount; ++k) {
+        if (preset.extras.test(k)) {
+            kPresetExtras[k].copy(preset.values, settings);
+        }
+    }
+}
+
+bool custom_preset_matches(const CustomPreset& preset, const Settings& settings) {
+    if (!same_preset_options(preset.values, settings)) {
+        return false;
+    }
+    for (std::size_t k = 0; k < kPresetExtraCount; ++k) {
+        if (preset.extras.test(k) && !kPresetExtras[k].same(preset.values, settings)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 int preset_of(const Settings& settings, bool upscaled_available) {
@@ -470,15 +605,25 @@ std::vector<CustomPreset> read_presets(const IniFile& ini) {
                 file.set(key.section, key.key, *value);
             }
         }
-        presets.push_back(CustomPreset{section, read_settings(file)});
+        std::bitset<kPresetExtraCount> held;
+        for (std::size_t k = 0; k < kPresetExtraCount; ++k) {
+            if (const auto value = ini.get(section, kPresetExtras[k].key)) {
+                file.set(kPresetExtras[k].section, kPresetExtras[k].key, *value);
+                held.set(k);
+            }
+        }
+        if (!ini.get(section, "RememberCamera")) {   // a preset saved before the box: as read_settings has it, on with Extended views, off with Classic
+            file.set(kGame, "RememberCamera", file.get_int(kGame, "CameraViews", 1) == 1 ? "1" : "0");
+        }
+        presets.push_back(CustomPreset{section, read_settings(file), held});
     }
     return presets;
 }
 
 IniFile write_presets(const std::vector<CustomPreset>& presets) {
     IniFile ini = IniFile::parse(
-        "; THPSource2's own presets (the launcher's Presets list, under Enhanced, Original PC and Original PlayStation). One section a preset, holding the keys of\r\n"
-        "; THPSource2.ini that a preset sets.\r\n");
+        "; THPSource2's own presets (the launcher's Presets list, under Enhanced, Original PC and Original PSX). One section a preset, holding the keys of\r\n"
+        "; THPSource2.ini that a preset sets. A key a section lacks leaves that setting as it is when the preset is picked.\r\n");
     for (const CustomPreset& preset : presets) {
         if (!preset_name_valid(preset.name)) {
             continue;
@@ -487,6 +632,11 @@ IniFile write_presets(const std::vector<CustomPreset>& presets) {
         write_settings(file, preset.values);
         for (const PresetKey& key : kPresetKeys) {
             ini.set(preset.name, key.key, file.get_string(key.section, key.key));
+        }
+        for (std::size_t k = 0; k < kPresetExtraCount; ++k) {
+            if (preset.extras.test(k)) {
+                ini.set(preset.name, kPresetExtras[k].key, file.get_string(kPresetExtras[k].section, kPresetExtras[k].key));
+            }
         }
     }
     return ini;
@@ -500,9 +650,8 @@ Settings read_settings(const IniFile& ini) {
     s.windowed = ini.get_bool(kWindow, "Windowed", d.windowed);
     s.borderless = ini.get_bool(kWindow, "Borderless", d.borderless);
     s.vsync = ini.get_int(kWindow, "VSync", d.vsync);
-    if (s.vsync < -1 || s.vsync > 1) {
-        s.vsync = -1;
-    }
+    // an older file may hold -1 (the driver's default, no longer offered): it usually meant on
+    s.vsync = s.vsync != 0 ? 1 : 0;
     s.frame_rate = ini.get_int(kWindow, "FrameRate", d.frame_rate);
     if (!supported_frame_rate(s.frame_rate)) {
         s.frame_rate = 30;   // anything else is 30
@@ -511,7 +660,6 @@ Settings read_settings(const IniFile& ini) {
     const bool chosen = ini.get_int(kLauncher, "SettingsVersion", 0) >= 2;
     s.aspect = ini.get_int(kWindow, "Aspect", d.aspect);
     s.aspect = s.aspect >= 0 && s.aspect < static_cast<int>(kAspectOptions.size()) ? s.aspect : d.aspect;   // 5, the old 4:3 stretched, is Auto
-    s.hud_anchor = ini.get_bool(kWindow, "HudAnchor", d.hud_anchor);
     s.hud_size = ini.get_int(kWindow, "HudSize", d.hud_size);
     s.hud_size = s.hud_size == 0 ? 0 : std::clamp(s.hud_size, kHudSizeMin, kHudSizeMax);
     s.hud_margin = std::clamp(ini.get_int(kWindow, "HudMargin", d.hud_margin), 0, kHudMarginMax);
@@ -523,12 +671,30 @@ Settings read_settings(const IniFile& ini) {
     }
     s.smooth_cutouts = ini.get_bool(kGraphics, "SmoothCutouts", d.smooth_cutouts);
     s.supersample = ini.get_int(kGraphics, "Supersample", d.supersample);
-    if (kSupersampleValues[static_cast<std::size_t>(supersample_option_index(s.supersample))] != s.supersample) {
+    if (s.supersample > 200) {
+        s.supersample = 200;   // 3x and 4x are gone (an old file, a saved preset): the most there is
+    } else if (kSupersampleValues[static_cast<std::size_t>(supersample_option_index(s.supersample))] != s.supersample) {
         s.supersample = 100;   // not one of the options: off
     }
     s.scaling = std::clamp(ini.get_int(kGraphics, "Scaling", d.scaling), 0, static_cast<int>(kScalingOptions.size()) - 1);
     s.crt_curve = ini.get_bool(kGraphics, "CrtCurve", d.crt_curve);
     s.psx_dither = ini.get_bool(kGraphics, "PSXDither", d.psx_dither);
+    s.haze = ini.get_bool(kGraphics, "Haze", d.haze);
+    s.film_grain = ini.get_bool(kGraphics, "FilmGrain", d.film_grain);
+    s.film_grain_strength = std::clamp(ini.get_int(kGraphics, "FilmGrainStrength", d.film_grain_strength), 1, 100);
+    s.night_lights = ini.get_bool(kGraphics, "NightLights", d.night_lights);
+    s.vignette_strength = std::clamp(ini.get_int(kGraphics, "VignetteStrength", d.vignette_strength), 1, 100);
+    s.glow = ini.get_bool(kGraphics, "Glow", d.glow);
+    s.glow_strength = std::clamp(ini.get_int(kGraphics, "GlowStrength", d.glow_strength), 1, 100);
+    s.sun_shafts = ini.get_bool(kGraphics, "SunShafts", d.sun_shafts);
+    s.sun_shafts_strength = std::clamp(ini.get_int(kGraphics, "SunShaftsStrength", d.sun_shafts_strength), 1, 100);
+    s.ambient_effects = ini.get_bool(kGraphics, "AmbientEffects", d.ambient_effects);
+    s.ambient_effects_amount = std::clamp(ini.get_int(kGraphics, "AmbientEffectsAmount", d.ambient_effects_amount), 1, 100);
+    s.ground_mist = ini.get_bool(kGraphics, "GroundMist", d.ground_mist);
+    s.ground_mist_strength = std::clamp(ini.get_int(kGraphics, "GroundMistStrength", d.ground_mist_strength), 1, 100);
+    // the launcher's boxes drive pairs (Glow and sun rays; Mist and dust): a file with one of a pair on, as older launchers wrote it, has the pair on
+    s.glow = s.sun_shafts = s.glow || s.sun_shafts;
+    s.ground_mist = s.ambient_effects = s.ground_mist || s.ambient_effects;
     s.ambient_occlusion = std::clamp(ini.get_int(kGraphics, "AmbientOcclusion", chosen ? 0 : d.ambient_occlusion), 0, static_cast<int>(kAmbientOcclusionOptions.size()) - 1);
     s.use_psx_textures = chosen ? ini.get_bool(kGraphics, "UsePSXTextures", d.use_psx_textures) : d.use_psx_textures;
     s.fog_distance = ini.get_int(kGraphics, "FogDistance", d.fog_distance);
@@ -536,11 +702,7 @@ Settings read_settings(const IniFile& ini) {
     if (s.fog_distance <= 1) {
         s.fog_distance = 150;
     }
-    // a file without the key (made before object detail existed) gets the default; a value that is not one of the options does too
-    s.detail_distance = ini.get_int(kGraphics, "DetailDistance", d.detail_distance);
-    if (kDetailValues[static_cast<std::size_t>(detail_option_index(s.detail_distance))] != s.detail_distance) {
-        s.detail_distance = d.detail_distance;
-    }
+    // DetailDistance, a row of its own once, is not read: the fog sets object detail (detail_distance_for_fog)
     s.texture_filter = chosen ? ini.get_int(kGraphics, "TextureFilter", d.texture_filter) : d.texture_filter;
     if (s.texture_filter < 0 || s.texture_filter >= static_cast<int>(kTextureFilterOptions.size())) {
         s.texture_filter = 0;
@@ -565,16 +727,23 @@ Settings read_settings(const IniFile& ini) {
     s.camera_sensitivity = std::clamp(ini.get_int(kGamepad, "CameraSensitivity", d.camera_sensitivity), 1, 9);
     s.camera_invert_x = ini.get_bool(kGamepad, "CameraInvertX", d.camera_invert_x);
     s.camera_invert_y = ini.get_bool(kGamepad, "CameraInvertY", d.camera_invert_y);
-    s.autokick = std::clamp(ini.get_int(kGame, "Autokick", d.autokick), 0, 2);
+    s.autokick = autokick_from_ini(ini.get_int(kGame, "Autokick", d.autokick == 2 ? 3 : d.autokick));
     s.vibration = std::clamp(ini.get_int(kGame, "Vibration", d.vibration), 0, 2);
     s.unlock_cheats = ini.get_bool(kGame, "UnlockCheats", d.unlock_cheats);
     s.unlock_movies = ini.get_bool(kGame, "UnlockMovies", d.unlock_movies);
-    s.default_camera = std::clamp(ini.get_int(kGame, "DefaultCamera", d.default_camera), 0, 1);
+    s.camera_views = std::clamp(ini.get_int(kGame, "CameraViews", d.camera_views), 0, 1);
+    // a file from before the box (2026-12-13; its DefaultCamera, the old Starting camera, is ignored): on with Extended, off with Classic, so a file on a
+    // preset still matches it (Enhanced has both on, the originals both off)
+    s.remember_camera = ini.get_bool(kGame, "RememberCamera", s.camera_views == 1);
+    s.last_camera = std::clamp(ini.get_int(kGame, "LastCamera", 0), 0, 4);
+    s.trick_tips = ini.get_bool(kGame, "TrickTips", d.trick_tips);
+    s.new_gap_message = ini.get_bool(kGame, "NewGapMessage", d.new_gap_message);
     s.music_level = std::clamp(ini.get_int(kSound, "MusicLevel", d.music_level), 0, 10);
     s.sfx_level = std::clamp(ini.get_int(kSound, "SfxLevel", d.sfx_level), 0, 10);
     s.custom_music = ini.get_bool(kSound, "CustomMusic", d.custom_music);
     s.music_shuffle = ini.get_bool(kSound, "MusicShuffle", d.music_shuffle);
     s.music_include_default = ini.get_bool(kSound, "MusicIncludeDefault", d.music_include_default);
+    s.arcade_menu_soundtrack = ini.get_bool(kSound, "ArcadeMenuSoundtrack", d.arcade_menu_soundtrack);
     s.music_now_playing = ini.get_bool(kSound, "MusicNowPlaying", d.music_now_playing);
     s.music_folders_off = ini.get(kSound, "MusicFoldersOff").value_or(d.music_folders_off);
     // quick_start is not stored: only the Quick Start page's buttons set it, for one launch
@@ -589,19 +758,16 @@ Settings read_settings(const IniFile& ini) {
     s.shuffle_skater = ini.get_bool(kGame, "ShuffleSkater", d.shuffle_skater);
     s.shuffle_time_of_day = ini.get_bool(kAtmosphere, "ShuffleTimeOfDay", d.shuffle_time_of_day);
     s.shuffle_weather = ini.get_bool(kAtmosphere, "ShuffleWeather", d.shuffle_weather);
-    s.weather_advanced = ini.get_bool(kAtmosphere, "Advanced", d.weather_advanced);
     s.time_of_day = std::clamp(ini.get_int(kAtmosphere, "TimeOfDay", d.time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
     s.weather = std::clamp(ini.get_int(kAtmosphere, "Weather", d.weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
-    s.weather_intensity = std::clamp(ini.get_int(kAtmosphere, "WeatherIntensity", d.weather_intensity), 0, 10);
-    s.weather_wind = std::clamp(ini.get_int(kAtmosphere, "WeatherWind", d.weather_wind), -10, 10);
-    s.wet_ground = std::clamp(ini.get_int(kAtmosphere, "WetGround", d.wet_ground), 0, 10);
-    s.snow_cover = std::clamp(ini.get_int(kAtmosphere, "SnowCover", d.snow_cover), 0, 10);
-    s.weather_sound = std::clamp(ini.get_int(kAtmosphere, "WeatherSound", d.weather_sound), 0, 10);
-    s.day_length = std::clamp(ini.get_int(kAtmosphere, "DayLength", d.day_length), 2, 30);
     s.quick_trick_set = ini.get_string(kGame, "QuickTrickSet", d.quick_trick_set);
+    s.arcade_time_of_day = std::clamp(ini.get_int("Arcade", "TimeOfDay", d.arcade_time_of_day), 0, static_cast<int>(kArcadeTimeNames.size()) - 1);
+    s.arcade_weather = std::clamp(ini.get_int("Arcade", "Weather", d.arcade_weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
+    s.arcade_shuffle_time_of_day = ini.get_bool("Arcade", "ShuffleTimeOfDay", d.arcade_shuffle_time_of_day);
+    s.arcade_shuffle_weather = ini.get_bool("Arcade", "ShuffleWeather", d.arcade_shuffle_weather);
     // the Split Screen page ([SplitScreen]) and the two players' devices
     s.split_mode = std::clamp(ini.get_int(kSplitScreen, "Mode", d.split_mode), 0, static_cast<int>(kSplitModeCount) - 1);
-    s.split_level = std::clamp(ini.get_int(kSplitScreen, "Level", d.split_level), 0, static_cast<int>(kLevelNames.size()) - 1);
+    s.split_level = split_level_id(ini.get_int(kSplitScreen, "Level", d.split_level));
     s.split_shuffle_level = ini.get_bool(kSplitScreen, "ShuffleLevel", d.split_shuffle_level);
     s.split_time_of_day = std::clamp(ini.get_int(kSplitScreen, "TimeOfDay", d.split_time_of_day), 0, static_cast<int>(kTimeOfDayNames.size()) - 1);
     s.split_weather = std::clamp(ini.get_int(kSplitScreen, "Weather", d.split_weather), 0, static_cast<int>(kWeatherNames.size()) - 1);
@@ -623,9 +789,13 @@ Settings read_settings(const IniFile& ini) {
     s.player_one_device = std::clamp(ini.get_int(kGamepad, "Player1Device", d.player_one_device), 0, static_cast<int>(kPlayerOneDevices.size()) - 1);
     s.player_two_device = std::clamp(ini.get_int(kPlayer2, "Device", d.player_two_device), 0, static_cast<int>(kPlayerTwoDevices.size()) - 1);
     s.player_two_keys = key_set_from_text(ini.get_string(kPlayer2, "Keys", ""), d.player_two_keys);
-    s.speed_run_cash = ini.get_bool(kGame, "SpeedRunCash", d.speed_run_cash);
     s.show_fps = ini.get_bool(kGame, "ShowFPS", d.show_fps);
     s.hide_hud = ini.get_bool(kGame, "HideHUD", d.hide_hud);
+    s.hud_score = ini.get_bool(kGame, "HudScore", d.hud_score);
+    s.hud_clock = ini.get_bool(kGame, "HudClock", d.hud_clock);
+    s.hud_switch_icon = ini.get_bool(kGame, "HudSwitchIcon", d.hud_switch_icon);
+    s.hud_trick_string = ini.get_bool(kGame, "HudTrickString", d.hud_trick_string);
+    s.hud_manual_meter = ini.get_bool(kGame, "HudManualMeter", d.hud_manual_meter);
     s.grind_meter = ini.get_bool(kGame, "GrindMeter", d.grind_meter);
     s.initials = normalize_initials(ini.get_string(kGame, "Initials", d.initials));
     for (std::size_t k = 0; k < kHotkeyCount; ++k) {
@@ -696,7 +866,6 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kWindow, "VSync", s.vsync);
     ini.set_int(kWindow, "FrameRate", s.frame_rate);
     ini.set_int(kWindow, "Aspect", s.aspect);
-    ini.set_bool(kWindow, "HudAnchor", s.hud_anchor);
     ini.set_int(kWindow, "HudSize", s.hud_size);
     ini.set_int(kWindow, "HudMargin", s.hud_margin);
     ini.set_bool(kWindow, "FovFixed", s.fov_fixed);
@@ -708,13 +877,25 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kGraphics, "CrtCurve", s.crt_curve);
     ini.set_bool(kGraphics, "UsePSXTextures", s.use_psx_textures);
     ini.set_int(kGraphics, "FogDistance", s.fog_distance);
-    ini.set_int(kGraphics, "DetailDistance", s.detail_distance);
     ini.set_int(kGraphics, "TextureFilter", s.texture_filter);
     ini.set_int(kGraphics, "Anisotropy", s.anisotropy);
     ini.set_bool(kGraphics, "SharpHud", s.sharp_hud);
     ini.set_bool(kGraphics, "UpscaledTextures", s.upscaled_textures);
     ini.set_bool(kGraphics, "TrueColour", s.true_colour);
     ini.set_bool(kGraphics, "PSXDither", s.psx_dither);
+    ini.set_bool(kGraphics, "Haze", s.haze);
+    ini.set_bool(kGraphics, "FilmGrain", s.film_grain);
+    ini.set_int(kGraphics, "FilmGrainStrength", s.film_grain_strength);
+    ini.set_bool(kGraphics, "NightLights", s.night_lights);
+    ini.set_int(kGraphics, "VignetteStrength", s.vignette_strength);
+    ini.set_bool(kGraphics, "Glow", s.glow);
+    ini.set_int(kGraphics, "GlowStrength", s.glow_strength);
+    ini.set_bool(kGraphics, "SunShafts", s.sun_shafts);
+    ini.set_int(kGraphics, "SunShaftsStrength", s.sun_shafts_strength);
+    ini.set_bool(kGraphics, "AmbientEffects", s.ambient_effects);
+    ini.set_int(kGraphics, "AmbientEffectsAmount", s.ambient_effects_amount);
+    ini.set_bool(kGraphics, "GroundMist", s.ground_mist);
+    ini.set_int(kGraphics, "GroundMistStrength", s.ground_mist_strength);
     ini.set_int(kGraphics, "AmbientOcclusion", s.ambient_occlusion);
     ini.set_int(kGraphics, "InternalResolution", s.internal_resolution);
     ini.set_int(kGamepad, "MovementStick", static_cast<int>(s.movement_stick));
@@ -724,16 +905,21 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGamepad, "CameraSensitivity", s.camera_sensitivity);
     ini.set_bool(kGamepad, "CameraInvertX", s.camera_invert_x);
     ini.set_bool(kGamepad, "CameraInvertY", s.camera_invert_y);
-    ini.set_int(kGame, "Autokick", s.autokick);
+    ini.set_int(kGame, "Autokick", s.autokick == 2 ? 3 : s.autokick);   // the file keeps its old numbers (autokick_from_ini)
     ini.set_int(kGame, "Vibration", s.vibration);
     ini.set_bool(kGame, "UnlockCheats", s.unlock_cheats);
     ini.set_bool(kGame, "UnlockMovies", s.unlock_movies);
-    ini.set_int(kGame, "DefaultCamera", s.default_camera);
+    ini.set_int(kGame, "CameraViews", s.camera_views);
+    ini.set_bool(kGame, "RememberCamera", s.remember_camera);
+    ini.set_int(kGame, "LastCamera", s.last_camera);
+    ini.set_bool(kGame, "TrickTips", s.trick_tips);
+    ini.set_bool(kGame, "NewGapMessage", s.new_gap_message);
     ini.set_int(kSound, "MusicLevel", s.music_level);
     ini.set_int(kSound, "SfxLevel", s.sfx_level);
     ini.set_bool(kSound, "CustomMusic", s.custom_music);
     ini.set_bool(kSound, "MusicShuffle", s.music_shuffle);
     ini.set_bool(kSound, "MusicIncludeDefault", s.music_include_default);
+    ini.set_bool(kSound, "ArcadeMenuSoundtrack", s.arcade_menu_soundtrack);
     ini.set_bool(kSound, "MusicNowPlaying", s.music_now_playing);
     ini.set(kSound, "MusicFoldersOff", s.music_folders_off);
     ini.set_int(kGame, "QuickMode", s.quick_mode);
@@ -744,16 +930,13 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_bool(kGame, "ShuffleSkater", s.shuffle_skater);
     ini.set_bool(kAtmosphere, "ShuffleTimeOfDay", s.shuffle_time_of_day);
     ini.set_bool(kAtmosphere, "ShuffleWeather", s.shuffle_weather);
-    ini.set_bool(kAtmosphere, "Advanced", s.weather_advanced);
     ini.set_int(kAtmosphere, "TimeOfDay", s.time_of_day);
     ini.set_int(kAtmosphere, "Weather", s.weather);
-    ini.set_int(kAtmosphere, "WeatherIntensity", s.weather_intensity);
-    ini.set_int(kAtmosphere, "WeatherWind", s.weather_wind);
-    ini.set_int(kAtmosphere, "WetGround", s.wet_ground);
-    ini.set_int(kAtmosphere, "SnowCover", s.snow_cover);
-    ini.set_int(kAtmosphere, "WeatherSound", s.weather_sound);
-    ini.set_int(kAtmosphere, "DayLength", s.day_length);
     ini.set(kGame, "QuickTrickSet", s.quick_trick_set);
+    ini.set_int("Arcade", "TimeOfDay", s.arcade_time_of_day);
+    ini.set_int("Arcade", "Weather", s.arcade_weather);
+    ini.set_bool("Arcade", "ShuffleTimeOfDay", s.arcade_shuffle_time_of_day);
+    ini.set_bool("Arcade", "ShuffleWeather", s.arcade_shuffle_weather);
     ini.set_int(kSplitScreen, "Mode", s.split_mode);
     ini.set_int(kSplitScreen, "Level", s.split_level);
     ini.set_bool(kSplitScreen, "ShuffleLevel", s.split_shuffle_level);
@@ -773,9 +956,13 @@ void write_settings(IniFile& ini, const Settings& settings) {
     ini.set_int(kGamepad, "Player1Device", s.player_one_device);
     ini.set_int(kPlayer2, "Device", s.player_two_device);
     ini.set(kPlayer2, "Keys", key_set_text(s.player_two_keys));
-    ini.set_bool(kGame, "SpeedRunCash", s.speed_run_cash);
     ini.set_bool(kGame, "ShowFPS", s.show_fps);
     ini.set_bool(kGame, "HideHUD", s.hide_hud);
+    ini.set_bool(kGame, "HudScore", s.hud_score);
+    ini.set_bool(kGame, "HudClock", s.hud_clock);
+    ini.set_bool(kGame, "HudSwitchIcon", s.hud_switch_icon);
+    ini.set_bool(kGame, "HudTrickString", s.hud_trick_string);
+    ini.set_bool(kGame, "HudManualMeter", s.hud_manual_meter);
     ini.set_bool(kGame, "GrindMeter", s.grind_meter);
     const std::string initials = normalize_initials(s.initials);
     ini.set(kGame, "Initials", initials.empty() ? "" : "\"" + initials + "\"");   // quoted: the file's reader trims a trailing space
@@ -807,6 +994,19 @@ int auto_hud_size(int picture_height) {
     return std::clamp(percent, 70, 100);
 }
 
+int parse_camera_file(std::string_view text) {
+    const std::string line = trim(text.substr(0, text.find_first_of("\r\n")));
+    return line.size() == 1 && line[0] >= '0' && line[0] <= '4' ? line[0] - '0' : 0;
+}
+
+int start_camera(const Settings& s) {
+    if (!s.remember_camera || s.split_start) {
+        return 0;
+    }
+    const int camera = std::clamp(s.last_camera, 0, 4);
+    return s.camera_views == 1 || camera <= 1 ? camera : 0;   // Classic has the game's two only: High, Low or Wide is Default close
+}
+
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings& settings, const std::string& screenshots_dir, int display_height,
                                                                   const std::string& music_dir, const std::string& scores_file, const std::string& texture_pack_dir,
                                                                   const std::string& true_colour_dir, const std::string& lit_textures_file, const std::string& stats_file) {
@@ -817,7 +1017,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     const WindowMode mode = s.window_mode();
     env.emplace_back("OT_WINDOW_MODE", mode == WindowMode::Fullscreen ? "fullscreen" : mode == WindowMode::Borderless ? "borderless" : "windowed");
     env.emplace_back("OT_WINDOW_SIZE", s.resolution_x != 0 ? std::to_string(s.resolution_x) + "x" + std::to_string(s.resolution_y) : "");
-    env.emplace_back("OT_VSYNC", s.vsync < 0 ? "" : std::to_string(s.vsync));
+    env.emplace_back("OT_VSYNC", s.vsync != 0 ? "1" : "0");
     env.emplace_back("OT_FRAME_RATE", s.frame_rate != 30 && supported_frame_rate(s.frame_rate) ? std::to_string(s.frame_rate) : "");
     env.emplace_back("OT_WINDOW_TITLE", "THPSource2");
     env.emplace_back("OT_PAD_STICK", s.movement_stick == MovementStick::Right ? "right" : s.movement_stick == MovementStick::None ? "none" : "left");
@@ -830,14 +1030,15 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     // the renderer (standalone_video.cpp, sdl_video_gl.cpp, draw_kit.cpp) and the game's own switches (standalone_options.cpp)
     static const char* const kAspects[] = {"window", "4:3", "16:9", "16:10", "21:9"};
     env.emplace_back("OT_ASPECT", kAspects[std::clamp(s.aspect, 0, 4)]);
-    env.emplace_back("OT_HUD_ANCHOR", s.hud_anchor ? "1" : "0");
+    env.emplace_back("OT_HUD_ANCHOR", "1");   // a wide picture's HUD always goes to its edges (no 4:3 middle; the old [Window] HudAnchor is not read)
     env.emplace_back("OT_HUD_SCALE", std::to_string(s.hud_size == 0 ? auto_hud_size(s.resolution_y > 0 ? s.resolution_y : display_height) : std::clamp(s.hud_size, kHudSizeMin, kHudSizeMax)));
     env.emplace_back("OT_HUD_MARGIN", std::to_string(std::clamp(s.hud_margin, 0, kHudMarginMax)));
     env.emplace_back("OT_FOV", s.fov_fixed ? "fixed" : "adjust");
     env.emplace_back("OT_PSX_TEXTURES", s.use_psx_textures ? "1" : "0");
     env.emplace_back("OT_PSX_COLOR", s.psx_colour ? "1" : "0");
     env.emplace_back("OT_FOG_DISTANCE", s.fog_distance >= kFogOffDistance ? "off" : std::to_string(s.fog_distance));
-    env.emplace_back("OT_DETAIL_DISTANCE", s.detail_distance >= kDetailMaxDistance ? "max" : std::to_string(s.detail_distance));
+    const int detail_distance = detail_distance_for_fog(s.fog_distance);
+    env.emplace_back("OT_DETAIL_DISTANCE", detail_distance >= kDetailMaxDistance ? "max" : std::to_string(detail_distance));
     env.emplace_back("OT_TEXTURE_FILTER", s.texture_filter == 1 ? "smooth" : "sharp");
     // texture detail applies to smooth textures only: sharp ones are nearest, which no mip map or anisotropic filter changes
     env.emplace_back("OT_ANISOTROPY", s.texture_filter != 1 || s.anisotropy == 0 ? "0" : s.anisotropy == 1 ? "trilinear" : std::to_string(s.anisotropy));
@@ -854,7 +1055,7 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_INTERNAL_RESOLUTION", kInternal[std::clamp(s.internal_resolution, 0, 2)]);
     env.emplace_back("OT_MSAA", std::to_string(s.msaa));
     // supersampling multiplies the window's target; the PlayStation and PC sizes ignore it. Smooth cut-outs need multisampling
-    static const char* const kSupersamples[] = {"1", "1.5", "2", "3", "4"};
+    static const char* const kSupersamples[] = {"1", "1.5", "2"};
     env.emplace_back("OT_SUPERSAMPLE", s.internal_resolution < 2 ? "1" : kSupersamples[supersample_option_index(s.supersample)]);
     env.emplace_back("OT_ALPHA_TO_COVERAGE", s.smooth_cutouts && s.msaa != 0 ? "1" : "0");
     static const char* const kScalings[] = {"smooth", "sharp", "nearest", "crt"};
@@ -865,11 +1066,18 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     env.emplace_back("OT_PSX_DITHER", s.psx_dither && s.internal_resolution == 0 ? "1" : "0");   // the dither is the PlayStation's 240 lines': only at that size
     static const char* const kOcclusion[] = {"off", "low", "high"};
     env.emplace_back("OT_AMBIENT_OCCLUSION", kOcclusion[std::clamp(s.ambient_occlusion, 0, 2)]);
-    env.emplace_back("OT_AUTOKICK", s.autokick == 2 ? "" : std::to_string(s.autokick));
+    env.emplace_back("OT_HAZE", s.haze ? "70" : "");   // the Graphical Enhancements: unticked sends nothing
+    env.emplace_back("OT_FILM_GRAIN", s.film_grain ? std::to_string(std::clamp(s.film_grain_strength, 1, 100)) : "");
+    env.emplace_back("OT_VIGNETTE", s.film_grain ? std::to_string(std::clamp(s.vignette_strength, 1, 100)) : "");
+    env.emplace_back("OT_GLOW", s.glow ? std::to_string(std::clamp(s.glow_strength, 1, 100)) : "");
+    env.emplace_back("OT_SUN_SHAFTS", s.sun_shafts ? std::to_string(std::clamp(s.sun_shafts_strength, 1, 100)) : "");
+    env.emplace_back("OT_AMBIENT_FX", s.ambient_effects ? std::to_string(std::clamp(s.ambient_effects_amount, 1, 100)) : "");
+    env.emplace_back("OT_NIGHT_LIGHTS", s.night_lights ? "" : "0");
+    env.emplace_back("OT_AUTOKICK", std::to_string(s.autokick));
     env.emplace_back("OT_VIBRATION", s.vibration == 2 ? "" : std::to_string(s.vibration));
     env.emplace_back("OT_VEHICLE_SOUND_FIX", "1");   // cars sharing a sound no longer restart it every frame (standalone_audio.cpp); no menu entry: there is no reason to want the stutter
     env.emplace_back("OT_RETAIL_FIXES", "1");        // the retail game's other mistakes corrected (runtime/host_options.hpp retail_fixes); no menu entry, for the same reason
-    env.emplace_back("OT_TRICK_TIPS", "0");          // trick tips start off every launch (standalone_options.cpp); Options > Display Options in the game still turns them on
+    env.emplace_back("OT_TRICK_TIPS", s.trick_tips ? "1" : "0");   // Display > HUD's Trick tips, every launch (standalone_options.cpp); the game's Display Options is greyed
     std::string unlock;
     const std::pair<bool, const char*> unlocks[] = {{s.unlock_cheats, "cheats"}, {s.unlock_movies, "movies"}};   // levels and skaters: a quick start opens them itself
     for (const auto& [on, name] : unlocks) {
@@ -878,7 +1086,14 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
         }
     }
     env.emplace_back("OT_UNLOCK", unlock);
-    env.emplace_back("OT_CAMERA", s.default_camera == 1 ? "2" : "");
+    env.emplace_back("OT_CAMERA_VIEWS", s.camera_views == 1 ? "5" : "");   // the view button goes round the five cameras (runtime/core_display.cpp); unset: the game's two
+    {
+        // Remember last used camera: a single-screen launch (Classic Mode, a Quick Start, Arcade) starts on the camera the game last wrote and writes the player's
+        // choices; off, and every Split Screen, the game's first camera and nothing written
+        const int start = start_camera(s);
+        env.emplace_back("OT_CAMERA", start == 0 ? "" : std::to_string(start + 1));   // 2 the far camera, 3..5 the new ones
+        env.emplace_back("OT_REMEMBER_CAMERA", s.remember_camera && !s.split_start ? "1" : "");   // the game writes [Game] LastCamera of OPENTONY_SETTINGS
+    }
     // the game's own Options > Sound levels (0..10) start at these every launch (standalone_options.cpp); the movies follow the music
     env.emplace_back("OT_MUSIC_LEVEL", std::to_string(std::clamp(s.music_level, 0, 10)));
     env.emplace_back("OT_SFX_LEVEL", std::to_string(std::clamp(s.sfx_level, 0, 10)));
@@ -893,11 +1108,18 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
     // a Split Screen is a quick play too (the level, player one's skater, style and tricks through the quick start's variables), never with a Quick Start's mode, stats
     // or speed run (its time of day and weather are the page's own, below); OT_SPLIT_SCREEN names the mode, its rules and player two (standalone_split.hpp)
     const bool split = s.split_start;
-    if (split) {
+    const bool arcade = s.arcade_start && !split;   // Arcade: the game picks the skater and the sky from the file ([Game], [Arcade]), the level in its menus
+    if (split || arcade) {
         s.quick_start = false;
     }
+    env.emplace_back("OT_ARCADE", arcade ? "1" : "");
+    env.emplace_back("OT_ARCADE_MENU_SOUNDTRACK", arcade && s.arcade_menu_soundtrack ? "1" : "");   // unset: the game's menu music under Arcade's menu (standalone_options.cpp)
     const SplitPlayer& one = s.split_players[0];
-    env.emplace_back("OT_QUICK_START", split ? std::to_string(s.split_level) + "," + std::to_string(one.skater)
+    // a Split Screen on THPS1's levels (plans thps1.md T4): the row in the THPS1 set for the run; every other launch sets the variable empty
+    const int split_id = split_level_id(s.split_level);
+    const bool split_thps1 = split && split_id >= kSplitThps1First;
+    env.emplace_back("OT_LEVEL_SET", split_thps1 ? "thps1" : "");
+    env.emplace_back("OT_QUICK_START", split ? std::to_string(split_thps1 ? split_id - kSplitThps1First : split_id) + "," + std::to_string(one.skater)
                                        : s.quick_start ? std::to_string(s.quick_level) + (s.quick_skater >= 0 ? "," + std::to_string(s.quick_skater) : "") : "");
     static constexpr const char* kQuickModes[] = {"", "single", "speedrun", "competition"};
     env.emplace_back("OT_QUICK_MODE", s.quick_start && s.quick_mode >= 1 && s.quick_mode <= 3 ? kQuickModes[s.quick_mode] : "");
@@ -927,50 +1149,52 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
         const int two_pad = player_two_pad(s.player_two_device);
         env.emplace_back("OT_P2_INPUT", !split ? "" : two_pad >= 0 ? "pad" + std::to_string(two_pad + 1) : "keys:" + key_set_text(s.player_two_keys));
     }
-    // the Experimental dropdowns (docs/LAUNCHER.md, "Atmosphere"): a quick start or a Split Screen (the page's own pair) only, and nothing at all for the level's own time and
-    // a clear sky, so that launch is today's. The Advanced tab's rows are shared.
+    // the home page's Time of day and Weather (docs/LAUNCHER.md, "Atmosphere"): every launch takes them, Career, Quick Start and Split Screen alike (from 2026-12-07),
+    // and nothing at all for the level's own time and a clear sky, so that launch is the game's own.
     {
         std::string atmosphere;
-        const int time_of_day = split ? s.split_time_of_day : s.time_of_day;
-        const int weather = split ? s.split_weather : s.weather;
-        if ((s.quick_start || split) && (time_of_day > 0 || weather > 0)) {
+        const int time_of_day = s.time_of_day;
+        const int weather = s.weather;
+        if (time_of_day > 0 || weather > 0 || arcade) {
             const float hour = time_of_day_hour(time_of_day);
             static constexpr const char* kWeatherKeys[] = {"clear", "overcast", "rain", "snow", "sunny"};
-            atmosphere = std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) + ",weather=" +
-                         kWeatherKeys[std::clamp(weather, 0, static_cast<int>(kWeatherNames.size()) - 1)];
+            // Arcade: the game sets the hour and weather from its own Settings ([Arcade]); the fixed weather values and the ground mist come from here (always sent)
+            atmosphere = arcade ? std::string("hour=own,weather=clear")
+                                : std::string("hour=") + (hour < 0.0f ? std::string("own") : std::to_string(hour).substr(0, std::to_string(hour).find('.') + 2)) +
+                                      ",weather=" + kWeatherKeys[std::clamp(weather, 0, static_cast<int>(kWeatherNames.size()) - 1)];
             // Day to Night: the hour passes from Morning over the run (a countdown's own length; a Goals Speed Run's day is two minutes, as a Single Session's, and goes
             // round after; else the day length, in seconds)
-            if (time_of_day == kDayToNight) {
-                const bool speed_run = !split && s.quick_mode == 2;
-                atmosphere += ",pass=day,day=" + std::to_string(speed_run ? 120 : std::clamp(s.day_length, 2, 30) * 60);
+            if (time_of_day == kDayToNight && !arcade) {
+                const bool speed_run = s.quick_start && s.quick_mode == 2;
+                atmosphere += ",pass=day,day=" + std::to_string(speed_run ? 120 : kDayLengthMinutes * 60);
             }
-            // tenths to a decimal: how hard (0 to 1) and which way the wind blows (-1 to 1)
-            const auto tenths = [](int v) { return (v < 0 ? "-" : "") + std::to_string(std::abs(v) / 10) + "." + std::to_string(std::abs(v) % 10); };
-            // the weather's rows: with that weather, or when they are not the engine's defaults (the Next weather key can bring any weather in during the run)
-            if (weather > 0 || s.weather_intensity != 5 || s.weather_wind != 0) {
-                atmosphere += ",intensity=" + tenths(std::clamp(s.weather_intensity, 0, 10)) + ",wind=" + tenths(std::clamp(s.weather_wind, -10, 10));
-            }
-            // W6: what the weather leaves on the ground (rain: wet, snow: settled)
-            if (weather == 2 || s.wet_ground != 10) {
-                atmosphere += ",wet=" + tenths(std::clamp(s.wet_ground, 0, 10));
-            }
-            if (weather == 3 || s.snow_cover != 10) {
-                atmosphere += ",cover=" + tenths(std::clamp(s.snow_cover, 0, 10));
-            }
-            // W7: the weather's sound, only when it is not the default (full); the crickets come with it (no switch of their own since 2026-12-03)
-            if (s.weather_sound != 10) {
-                atmosphere += ",sound=" + tenths(std::clamp(s.weather_sound, 0, 10));
+            // the weather's fixed settings (the Advanced tab's sliders were taken out on 2026-12-06): moderate rain or snow, no wind, the ground wet or white at 60 %
+            atmosphere += ",intensity=0.4,wind=0.0,wet=0.6,cover=0.6";
+            // E9, ground mist (Graphical Enhancements): only when ticked, so an unticked launch is today's
+            if (s.ground_mist) {
+                const int mist = std::clamp(s.ground_mist_strength, 1, 100);
+                atmosphere += std::string(",mist=") + std::to_string(mist / 100) + "." + (mist % 100 < 10 ? "0" : "") + std::to_string(mist % 100);
             }
         }
         env.emplace_back("OT_ATMOSPHERE", atmosphere);
-        env.emplace_back("OT_LIT_TEXTURES", !atmosphere.empty() ? lit_textures_file : "");   // the lit textures' overrides (W4): read only with an atmosphere
+        env.emplace_back("OT_LIT_TEXTURES", !atmosphere.empty() || s.glow ? lit_textures_file : "");   // the lit textures' overrides (W4): read only with an atmosphere or the glow (E4)
     }
     // the quick start's trick set (trick_sets.hpp): the binding block every skater's career record gets before the level builds its trick table
-    env.emplace_back("OT_QUICK_TRICKS", (s.quick_start || split) && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
-    env.emplace_back("OT_SPEED_RUN_CASH", s.quick_start && s.quick_mode == 2 && s.speed_run_cash ? "1" : "");
+    env.emplace_back("OT_QUICK_TRICKS", (s.quick_start || split || arcade) && s.quick_tricks.size() == 106 ? s.quick_tricks : "");
     env.emplace_back("OT_QUICK_WAIT", s.quick_start && (s.quick_mode == 1 || s.quick_mode == 3) ? "1" : "");   // the rules screen waits for the player's PLAY (no Back)
-    env.emplace_back("OT_FPS", s.show_fps ? "1" : "");
+    env.emplace_back("OT_FPS", s.show_fps && !s.hide_hud ? "1" : "");   // the HUD's master switch hides the counter too
     env.emplace_back("OT_HIDE_HUD", s.hide_hud ? "1" : "");
+    env.emplace_back("OT_NEW_GAP", s.new_gap_message ? "1" : "");   // Display > HUD's New gap message (standalone_stats.cpp, gap_landed); unset (every gate) shows none
+    {
+        std::string hidden;
+        for (const auto& [shown, name] : {std::pair{s.hud_score, "score"}, std::pair{s.hud_clock, "clock"}, std::pair{s.hud_switch_icon, "switch"},
+                                          std::pair{s.hud_trick_string, "tricks"}, std::pair{s.hud_manual_meter, "manual"}}) {
+            if (!shown) {
+                hidden += (hidden.empty() ? "" : ",") + std::string(name);
+            }
+        }
+        env.emplace_back("OT_HUD_HIDE", hidden);   // the HUD's elements left out (standalone_options.cpp); empty: all drawn
+    }
     env.emplace_back("OT_GRIND_METER", s.grind_meter ? "1" : "");
     env.emplace_back("OT_INITIALS", normalize_initials(s.initials));
     env.emplace_back("OT_SCORES_FILE", scores_file);   // every finished career level and single session appended (standalone_scores.cpp); not a setting: always kept

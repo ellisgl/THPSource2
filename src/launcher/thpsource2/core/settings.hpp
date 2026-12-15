@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -16,7 +17,7 @@
 
 namespace thpsource2 {
 
-constexpr int kDetailMaxDistance = 1000;   // Settings::detail_distance at its most: OT_DETAIL_DISTANCE=max
+constexpr int kDetailMaxDistance = 1000;   // object detail at its most: OT_DETAIL_DISTANCE=max
 constexpr int kFogOffDistance = 1000;      // Settings::fog_distance with no fog: OT_FOG_DISTANCE=off
 
 enum class WindowMode { Windowed = 0, Borderless = 1, Fullscreen = 2 };
@@ -25,8 +26,8 @@ enum class MovementStick { None = -1, Left = 0, Right = 1 };   // PARTYMOD's con
 
 // A hotkey the host watches while the game runs ([Hotkeys] of THPSource2.ini; OT_HOTKEY_<NAME> = "key,mods,pad,hold", standalone_platform.cpp): a keyboard key and / or a
 // set of controller buttons held together (a combination), either of which fires it. Not the game's own bindings: these are not in [KEYBOARD] / [JOYPAD].
-enum class Hotkey { Screenshot = 0, Retry, Quit, Fullscreen, HourBack, HourForward, Weather };   // the hour's two and the weather's: only in a Quick Start with a time of day or a weather (the atmosphere)
-constexpr std::size_t kHotkeyCount = 7;
+enum class Hotkey { Screenshot = 0, Retry, Quit, Fullscreen, HourBack, HourForward, Weather, NextTrack };   // the hour's two and the weather's: only in a Quick Start with a time of day or a weather (the atmosphere)
+constexpr std::size_t kHotkeyCount = 8;
 constexpr std::uint32_t kHotkeyCtrl = 1, kHotkeyAlt = 2, kHotkeyShift = 4;   // Binding::mods
 constexpr int kHotkeyPadBits = 17;   // the pad mask's bits: SDL's gamepad button numbers 0..14, then 15 the left trigger and 16 the right (OtHalGamepadButton and the standalone's triggers)
 struct HotkeyBinding {
@@ -61,7 +62,7 @@ inline constexpr int kHudMarginMax = 10;
 int auto_hud_size(int picture_height);
 
 // Split Screen (the home page's Together section opens its page; docs/LAUNCHER.md "Split Screen"): a quick play of one of the game's own two-player modes. The page's
-// choices are [SplitScreen] in THPSource2.ini; player two's device and second key set are [Player2] (Controls > Player 2), player one's device [Gamepad] Player1Device.
+// choices are [SplitScreen] in THPSource2.ini; player two's device and second key set are [Player2] (Controls > Players), player one's device [Gamepad] Player1Device.
 constexpr int kHandicapMin = -7;   // a Split Screen handicap: every stat starts at 10 and -7 reaches the game's floor of 3 (two-player stats are (level + 2 + handicap) x 10, at least 30)
 constexpr std::size_t kSplitModeCount = 7;
 extern const std::array<const char*, kSplitModeCount> kSplitModeNames;   // Free Skate, Trick Attack, Graffiti, Tag, Horse, then the new modes Combo Duel and Gap Hunt
@@ -100,7 +101,7 @@ struct Settings {
     bool windowed = false;     // fullscreen, as PARTYMOD's default and the first run of a new file
     bool borderless = false;
     int frame_rate = 60;       // OpenTony: 30 (the game's), 60, 120, 144, 165 or 240 (kFrameRates); reaches the game as OT_FRAME_RATE (empty at 30)
-    int vsync = 0;            // OpenTony: -1 = the driver's default, 0 = off, 1 = on
+    int vsync = 0;            // OpenTony: 0 = off, 1 = on (an older file's -1, the driver's default, reads as 1)
 
     // [Window] (THPSource2): the picture's shape. 0 follows the window or display, 1 the original 4:3, then widescreen shapes (a 5 from an older file, the 4:3 picture
     // stretched to fill, is read as 0: the launcher no longer offers it; OT_ASPECT=stretch still works by hand)
@@ -108,7 +109,6 @@ struct Settings {
     bool fov_fixed = false;        // off: a wide picture widens the view (Hor+, the 4:3 view's height is kept); on: the 4:3 view's horizontal angle at every shape,
                                    // cropped above and below; OT_FOV. Not on a launcher page or in a preset: set [Window] FovFixed in the file by hand. The
                                    // older FovAdjust key is not read: the Original presets saved it off, and with no row left nothing could turn it back on
-    bool hud_anchor = true;        // in a level, a wide picture's HUD goes to the picture's edges (score and special meter left, switch icon right) instead of the 4:3 middle; OT_HUD_ANCHOR
     int hud_size = 0;              // the in-level HUD's size: 0 Auto (from the picture's height, auto_hud_size), else a percent, kHudSizeMin..kHudSizeMax; OT_HUD_SCALE
     int hud_margin = 0;            // percent (0..kHudMarginMax) of the picture kept clear at the edges the HUD is anchored to, for a TV that overscans; OT_HUD_MARGIN. Not on a
                                    // launcher page: set [Window] HudMargin in the file by hand
@@ -117,19 +117,38 @@ struct Settings {
     bool use_psx_textures = false; // the PlayStation textures of the level files, not the PC port's replacement bitmaps (PARTYMOD: on)
     bool psx_colour = true;        // PlayStation-style colour (texel x colour x 2) for the PlayStation's own textures, not the PC port's gamma curve
     int fog_distance = kFogOffDistance;   // 100 PSX, 150 PC, 275 Dreamcast, 500 max, kFogOffDistance none
-    int detail_distance = kDetailMaxDistance;   // how far objects keep their detailed model and stay drawn, percent of the game's (100 its own, 200, 400, kDetailMaxDistance the most); OT_DETAIL_DISTANCE
     int texture_filter = 1;        // 0 sharp, 1 smooth
     int anisotropy = 16;           // texture detail for the 3D world's smooth textures: 0 off, 1 mip maps (trilinear), 2, 4, 8 or 16 taps; unused with sharp textures
     bool sharp_hud = true;         // with smooth textures: menus, fonts and the HUD keep whole texels instead of being blurred when magnified; unused with sharp textures
     bool true_colour = true;       // the PC port's 24-bit bitmaps are drawn in all 24 bits, not cut to 15 (Data\TrueColour, made from the unpacked game files); unused with PSX textures
     bool upscaled_textures = false; // the upscaled set (Data\Upscaled, made by "Upscale textures...") is drawn; needs smooth textures with texture detail (mip maps)
     int internal_resolution = 2;   // 0 PSX (512 x 240), 1 PC (640 x 480), 2 match the window (a file from before the list was cut to three, with 3 or 4, reads as 2)
-    int msaa = 4;                  // 0 off, 2, 4 or 8 samples
+    int msaa = 2;                  // 0 off, 2, 4 or 8 samples
     bool smooth_cutouts = true;    // with multisampling: fences and leaves (cut-out textures) get smooth edges (alpha-to-coverage)
-    int supersample = 100;         // x100: 100 off, 150, 200, 300, 400 times the internal resolution's size; PSX and PC ignore it (the backend lowers a factor the GPU cannot hold)
+    int supersample = 100;         // x100: 100 off, 150, 200 times the internal resolution's size; PSX and PC ignore it (the backend lowers a factor the GPU cannot hold)
     int scaling = 0;               // how the picture is scaled to the window: 0 smooth, 1 sharp (whole pixels, soft edges), 2 nearest, 3 CRT (scanlines, soft columns, a faint mask); only at the PSX and PC render resolutions (Native always sends smooth)
     bool crt_curve = false;        // the picture bent as on a curved tube, with rounded corners; with any output and any render resolution. On in Original PlayStation only
     bool psx_dither = false;       // the PlayStation's 4 x 4 dither and 15-bit colour over the finished picture; only offered at the PSX render resolution, off in every preset (G7); not part of a preset's match
+    // The Graphical Enhancements (enhancedgraphics.md): all on in a new file, after Reset and in Enhanced; the originals untick them; preset_of
+    // ignores them (a player's preset keeps them). The strengths have no launcher slider: tuned only in THPSource2.ini [Graphics] (*Strength, AmbientEffectsAmount, 1..100).
+    bool haze = true;              // E2, distance haze: OT_HAZE = 70 (percent of the tuned most) when ticked, else empty
+    // E3, film grain: one box for the grain and the vignette (2026-12-11), each sending its strength (1..100) when ticked, else empty
+    bool film_grain = true;       // OT_FILM_GRAIN and OT_VIGNETTE
+    int film_grain_strength = 30;
+    int vignette_strength = 50;
+    bool night_lights = false;    // [Graphics] NightLights: Enhanced Night lights (the lit textures and lamp pools at night); off sends OT_NIGHT_LIGHTS=0. INI only, off by default, no preset touches it (not ready for release, 2026-12-13)
+    // E4, glow: off in a new file; sends its slider (1..100, 50 the middle) when ticked, else empty
+    bool glow = true;             // OT_GLOW; the launcher's one box "Glow and sun rays" sets this and sun_shafts together (read_settings makes a pair equal)
+    int glow_strength = 5;
+    // E5, sun shafts: off in a new file; sends its slider when ticked, else empty. Only shows with a chosen hour (Quick Start), outdoors
+    bool sun_shafts = true;       // OT_SUN_SHAFTS
+    int sun_shafts_strength = 5;
+    // E7, ambient effects (dust in the indoor levels' light beams; later moths and steam): off in a new file; sends its slider (how many) when ticked, else empty
+    bool ambient_effects = true;  // OT_AMBIENT_FX; one box "Mist and dust" with ground_mist
+    int ambient_effects_amount = 40;
+    // E9, ground mist (weather only: Quick Start or Split Screen with a chosen hour or weather): off in a new file; adds mist=<slider / 100> to OT_ATMOSPHERE when ticked
+    bool ground_mist = true;
+    int ground_mist_strength = 40;
     int ambient_occlusion = 2;     // soft darkening where surfaces meet (0 off, 1 low, 2 high): High in Enhanced, off in the originals; not part of a preset's match. A launcher file from before the option (no key) reads 0
 
     // [Gamepad] (PARTYMOD)
@@ -145,12 +164,22 @@ struct Settings {
     bool directinput_pads = false;
 
     // [Game] (THPSource2). Autokick and vibration are the game's controller options, set when it starts; 2 leaves them to the game's own menu
-    int autokick = 1;              // 0 off, 1 on, 2 leave
+    int autokick = 2;              // OT_AUTOKICK: 0 off, 1 on, 2 on until a brake stops the skater (the in-game controller page is disabled: no "leave")
     int vibration = 1;
     // (every level and skater has no switch: a quick start opens them itself and cannot write the save, so PLAY keeps the career as it was earned)
     bool unlock_cheats = false;    // every cheat listed as earned (switch them on in Options > Cheats)
     bool unlock_movies = false;    // every movie of the Options > Movies list playable
-    int default_camera = 0;        // the camera each level starts on: 0 the game's first position, 1 the second (what its view button switches to)
+    int camera_views = 1;          // the cameras the view button goes round: 0 Classic, the game's two; 1 Extended, all five ([Game] CameraViews)
+    // Remember last used camera ([Game] RememberCamera): a single-screen launch starts on the camera last chosen with the view button (the game writes it to
+    // [Game] LastCamera of this file, OT_REMEMBER_CAMERA); off, the game's first camera (Default close), as retail. A preset option: Enhanced on, the originals off
+    bool remember_camera = true;
+    int last_camera = 0;           // [Game] LastCamera, written by the game (0 Default close, 1 Default far, 2 High, 3 Low, 4 Wide); Saves\camera.txt until 2026-12-13, taken once
+    bool arcade_start = false;     // never stored: the home page's Arcade tile sets it for one launch (OT_ARCADE=1; the game reads [Game] and [Arcade] itself)
+    // [Arcade] (plans ArcadeMode.md A4b): Arcade's own time of day and weather, written by the game's Settings too (the launcher re-reads them after a run)
+    int arcade_time_of_day = 3;    // kArcadeTimeNames: kTimeOfDayNames (3 Sunset, the default; 5 Fast Cycle in Arcade), then 6 Real Time (the PC's clock)
+    int arcade_weather = 4;        // kWeatherNames (4 Clear, the default)
+    bool arcade_shuffle_time_of_day = false;
+    bool arcade_shuffle_weather = false;
     bool quick_start = false;      // start in quick_level as quick_skater, skipping the menus; never stored: the Quick Start page's buttons set it for one launch
     int quick_mode = 0;            // 0 free skate, 1 single session, 2 goals speed run, 3 competition session (the button that started it)
     int quick_level = 0;           // the game's level numbers: 0 Hangar .. 12 Warehouse
@@ -162,16 +191,9 @@ struct Settings {
     bool shuffle_skater = false;      // any skater but the four custom rows, and any of that skater's styles
     bool shuffle_time_of_day = false; // any of the six, Default and Day to Night too
     bool shuffle_weather = false;     // any of the five, Default too
-    bool weather_advanced = false;    // the page shows the weather's sliders (intensity, wind, ground, sound)
     // [Atmosphere] (the weather plan, W2): the Quick Start page's Experimental dropdowns. Read only for a quick start launch (a PLAY launch gets no OT_ATMOSPHERE at all)
     int time_of_day = 0;           // kTimeOfDayNames: 0 Default (the game's own picture), then morning, midday, sunset, night, 5 Day to Night (morning to night over the run)
-    int day_length = 10;           // Day to Night where the run has no countdown (Free Skate, a Goals Speed Run): minutes from morning to night, 2..30
     int weather = 0;               // kWeatherNames: 0 Default (the game's own: no weather added), 1 Overcast, 2 Rainy, 3 Snowy, 4 Clear (the engine's sunny) (warmer by day, none of it at night)
-    int weather_intensity = 5;     // 0..10 (tenths): how hard it rains or snows
-    int weather_wind = 0;          // -10..10 (tenths): the slant of the rain and the drift of the snow, along the level's x axis
-    int wet_ground = 10;           // 0..10 (tenths): how strongly rain wets the open ground (0: no wet ground)
-    int snow_cover = 10;           // 0..10 (tenths): how strongly snow settles on the open ground (0: none settles)
-    int weather_sound = 10;        // W7: 0..10 (tenths): the weather's sound (rain, wind, a clear night's crickets) under the game's effects level (0: none)
     std::string quick_trick_set;   // quick start only: the trick set (Config\TrickSets.ini, trick_sets.hpp) every skater gets; empty: each skater's own tricks
     std::string quick_tricks;      // the chosen set as the game takes it (106 hex digits, trick_block_hex); never stored: the launch sets it from the set
     // [SplitScreen]: the Split Screen page. split_start is never stored: its Start sets it for one launch (with split_tricks, player two's set as the game takes it)
@@ -179,8 +201,9 @@ struct Settings {
     int split_level = 0;
     bool split_shuffle_level = false;
     // always side by side (layout=side): the page's Top / bottom choice was taken out on 2026-12-03 (a wide screen suits side by side)
-    int split_time_of_day = 0;     // the page's own Time of day and Weather (kTimeOfDayNames, kWeatherNames), as the home page's but kept apart; the Advanced tab's rows are shared
-    int split_weather = 0;
+    // the page's own Time of day and Weather (back on 2026-12-12; the Settings page's pair is Classic Mode's alone)
+    int split_time_of_day = 0;     // kTimeOfDayNames
+    int split_weather = 0;         // kWeatherNames
     bool split_shuffle_time_of_day = false;
     bool split_shuffle_weather = false;
     int split_time = 1;            // kSplitTimeNames: Two Minutes, the game's own first choice
@@ -192,9 +215,16 @@ struct Settings {
     int player_one_device = 0;     // kPlayerOneDevices
     int player_two_device = 0;     // kPlayerTwoDevices
     KeySet player_two_keys = default_player_two_keys();
-    bool speed_run_cash = false;   // the Goals Speed Run ends at all ten goals, the 100% one (every cash icon) too; off: at the other nine
     bool show_fps = false;
-    bool hide_hud = false;         // the in-level HUD is not drawn (screenshots and video)
+    bool hide_hud = false;         // the in-level HUD is not drawn (screenshots and video): the master switch, over every element below, the grind meter, the song title and the FPS counter
+    // the in-level HUD's elements, each on its own (Display > HUD; [Game] HudScore and so on; OT_HUD_HIDE lists the ones off). Not in a preset: the player's own
+    bool hud_score = true;         // the score and the special meter
+    bool hud_clock = true;         // the clock
+    bool hud_switch_icon = true;   // the switch / fakie icon
+    bool hud_trick_string = true;  // the trick names and their points
+    bool hud_manual_meter = true;  // the manual balance meter
+    bool trick_tips = false;       // the game's trick tips ([Game] TrickTips; the game's Options > Display Options is greyed, so this is the one switch)
+    bool new_gap_message = true;   // NEW GAP! with the level's count and the gap's name when a gap lands for the first time ([Game] NewGapMessage; not in retail)
     bool grind_meter = false;      // a balance bar is drawn while a skater grinds
     Theme theme = Theme::System;   // the launcher's own colours (System > Appearance): following the system (the default; dark when the system cannot say), dark or light. [Launcher] Theme
     std::string initials;          // score initials: exactly three of A to Z or a space, or empty (leave the game's own); every score entry starts from them
@@ -206,15 +236,17 @@ struct Settings {
     bool music_shuffle = false;           // a random order, a new one each time round; off: the folders and files in name order
     bool music_include_default = false;   // the game's own songs are in the playlist too
     std::string music_folders_off;        // the packs switched off: folder names relative to Mods\Music ("." its own files), '|' between them
+    bool arcade_menu_soundtrack = false;  // [Sound] ArcadeMenuSoundtrack: the soundtrack plays under Arcade's main menu; off: the game's own menu music (2026-12-12)
     bool music_now_playing = true;        // [Sound] MusicNowPlaying, a HUD setting: a new song's band and title come up at the bottom left, the game's own songs too (Enhanced)
     // [Hotkeys] (THPSource2): indexed by Hotkey. Screenshot F8; Retry F5; Quit to the launcher L3 + R3 held a second; Fullscreen Alt+Enter
     std::array<HotkeyBinding, kHotkeyCount> hotkeys = {default_hotkey(Hotkey::Screenshot), default_hotkey(Hotkey::Retry), default_hotkey(Hotkey::Quit), default_hotkey(Hotkey::Fullscreen),
-                                                         default_hotkey(Hotkey::HourBack), default_hotkey(Hotkey::HourForward), default_hotkey(Hotkey::Weather)};
+                                                         default_hotkey(Hotkey::HourBack), default_hotkey(Hotkey::HourForward), default_hotkey(Hotkey::Weather),
+                                                         default_hotkey(Hotkey::NextTrack)};
     bool pause_on_focus_loss = true;    // [Hotkeys] PauseOnFocusLoss: the pause menu comes up when the window loses the focus (in a level)
 
     // [Launcher] (THPSource2)
     std::string game_dir;          // UTF-8; empty until the setup has found the game's files
-    bool play_movies = false;      // opentony.exe --movies (off in every preset)
+    bool play_movies = true;       // opentony.exe --movies (on in every preset from 2026-12-11; Arcade never plays them)
     bool debug_mode = false;       // [Launcher] DebugMode: every run is logged and kept in full (input log, texture dump, run history); off, only the last session is kept and a crash asks what happened
     bool check_updates = true;     // [Launcher] CheckForUpdates: when the launcher opens it asks GitHub for the newest release (core/update_check.hpp); off, it never touches the network
     std::string skipped_update;    // [Launcher] SkippedUpdate: the release tag ("v0.8") whose notice the player dismissed; a newer release shows its notice again
@@ -231,9 +263,10 @@ Settings default_settings();
 // stores it so that a trailing space survives, is unquoted first)
 std::string normalize_initials(std::string_view text);
 // The presets (the launcher footer's Presets list): one set of the options that make the game's look and feel. The Display tab's picture shape, field of view, HUD
-// layout and size, balance meter, song title and frame rate; every Graphics option; the camera stick, autokick, vibration, starting camera and intro movies. The rest is
-// the person's and their machine's and no preset touches it: the window's mode and size, V-Sync, the HUD's visibility, the FPS counter, sound, unlocks, initials,
-// controls, hotkeys, trick sets.
+// layout and size, balance meter, song title and frame rate; every Graphics option; the camera stick, autokick, vibration, camera views, Remember last used camera and intro movies. The rest is
+// the person's and their machine's and no preset touches it: the window's mode and size, V-Sync, the HUD's visibility, sound, unlocks, initials,
+// controls, hotkeys, trick sets. The originals also turn off the FPS counter, the new gap message and the added picture effects and set the level's own time of day and
+// weather (not part of the match: Enhanced leaves them as they are). A preset the player saves also keeps those and the sound (CustomPreset::extras).
 // 0 Enhanced (everything at its most at 60 fps, with the upscaled textures once they exist), 1 Original PC (the game as it ran), 2 Original PlayStation (the console on a TV:
 // 512 x 240, its textures, fog and dither, the CRT). A new settings file is Enhanced (default_settings() holds its values, with no upscaled set).
 constexpr int kPresetCount = 3;
@@ -245,11 +278,20 @@ int preset_of(const Settings& settings, bool upscaled_available = false);
 // The preset options from one Settings onto another, and whether two hold the same (the fog compared by the option it shows)
 void copy_preset_options(const Settings& from, Settings& to);
 bool same_preset_options(const Settings& a, const Settings& b);
-// A preset the person saved and named (Config\Presets.ini, one section a preset with THPSource2.ini's keys for the preset options); only its preset options mean anything
+// A preset the person saved and named (Config\Presets.ini, one section a preset with THPSource2.ini's keys for the preset options). Beyond the preset options it holds
+// the "extras" a built-in leaves alone: the FPS counter and the HUD ticks, the time of day and weather with their Shuffle boxes, the Graphical Enhancements with their
+// strengths, the sound levels and the custom soundtrack (kPresetExtraCount keys). `extras` says which of them the section had: a key it lacks leaves that setting alone when
+// the preset is applied and is not compared when the options are matched. A preset made in the launcher holds all of them.
+constexpr std::size_t kPresetExtraCount = 32;
 struct CustomPreset {
     std::string name;
     Settings values;
+    std::bitset<kPresetExtraCount> extras = std::bitset<kPresetExtraCount>().set();
 };
+// A custom preset onto the options: its preset options and the extras it holds
+void apply_custom_preset(Settings& settings, const CustomPreset& preset);
+// Whether the options are the custom preset's: the preset options and the extras it holds
+bool custom_preset_matches(const CustomPreset& preset, const Settings& settings);
 constexpr std::size_t kPresetNameMax = 32;
 // 1..kPresetNameMax characters, no surrounding spaces, no brackets, not a built-in's name (in any case)
 bool preset_name_valid(std::string_view name);
@@ -264,31 +306,43 @@ struct FogOption {
     int distance;
 };
 extern const std::array<FogOption, 5> kFogOptions;
-extern const std::array<const char*, 4> kDetailOptions;   // The game, 2x, 4x, Maximum, in the order of kDetailValues
-extern const std::array<int, 4> kDetailValues;            // Settings::detail_distance for each
-int detail_option_index(int value);
+// How far objects keep their detailed model and stay drawn (OT_DETAIL_DISTANCE, percent of the game's) for a fog distance: the game's own 100
+// with the PlayStation or PC fog, kDetailMaxDistance with any farther fog or none
+int detail_distance_for_fog(int fog_distance);
 int fog_option_index(int distance);   // PARTYMOD's update_general_page: the first option at or above the distance
 extern const std::array<const char*, 3> kInternalResolutionOptions;
 extern const std::array<const char*, 2> kTextureFilterOptions;
 extern const std::array<const char*, 6> kAnisotropyOptions;   // Off, Mip maps, 2x .. 16x, in the order of kAnisotropyValues
 extern const std::array<int, 6> kAnisotropyValues;            // Settings::anisotropy for each
 int anisotropy_option_index(int value);
-extern const std::array<const char*, 5> kSupersampleOptions;  // Off, 1.5x, 2x, 3x, 4x, in the order of kSupersampleValues
-extern const std::array<int, 5> kSupersampleValues;           // Settings::supersample for each
+extern const std::array<const char*, 3> kSupersampleOptions;  // Off, 1.5x, 2x, in the order of kSupersampleValues
+extern const std::array<int, 3> kSupersampleValues;           // Settings::supersample for each
 int supersample_option_index(int value);
 extern const std::array<const char*, 5> kAspectOptions;
 extern const std::array<const char*, 4> kScalingOptions;
 extern const std::array<const char*, 3> kAmbientOcclusionOptions;
 extern const std::array<const char*, 3> kSwitchOptions;   // Off, On, Leave to the game's menu, in the order of Settings::autokick's values 0, 1, 2
 extern const std::array<const char*, 13> kLevelNames;
+// The Split Screen page's level list (plans thps1.md T4): THPS2's levels less Downhill Jam (10), Skatepark Chicago (11) and Warehouse (12), then THPS1's nine as ids 14..22 (scores.hpp
+// kThps1First: THPS1 row = id - 14, played in the THPS1 set, OT_LEVEL_SET=thps1). Split Screen's level is stored as the id; Downhill Jam and Warehouse are THPS1's
+constexpr int kSplitThps1First = 14;
+extern const std::array<int, 19> kSplitLevelIds;
+extern const std::array<const char*, 19> kSplitLevelNames;   // "THPS1 Warehouse" .. for THPS1's
+int split_level_id(int stored);                              // an INI value to a listed id: THPS2's 10, 11 and 12 to THPS1's Downhill Jam, Skate Park and Warehouse, else Hangar
+int split_level_index(int id);                               // the id's line in kSplitLevelIds (0 if not listed)
+const char* split_level_name(int id);                        // a round's or a pick's level name ("THPS1 Mall"), "?" if none
 extern const std::array<const char*, 6> kTimeOfDayNames;
 constexpr int kDayToNight = 5;   // kTimeOfDayNames: the hour passes from Morning to Night
+constexpr int kDayLengthMinutes = 8;   // Day to Night with no countdown (Free Skate): minutes from morning to night
 extern const std::array<const char*, 5> kWeatherNames;
-float time_of_day_hour(int time_of_day);   // the clock hour of a stop (0..24), or -1 for "the level's own"
+float time_of_day_hour(int time_of_day);
+extern const std::array<const char*, 7> kArcadeTimeNames;   // Arcade's time of day list ([Arcade] TimeOfDay), as the game's Settings name them
+// The keys the game's Arcade Settings writes ([Game] QuickSkater, QuickLook, ShuffleSkater; [Arcade]): copied from `from` (a fresh read of the file after a run)
+void copy_arcade_keys(Settings& to, const Settings& from);   // the clock hour of a stop (0..24), or -1 for "the level's own"
 // A Quick Start launch's picks for the Shuffle boxes that are on, from `random` (any 32-bit number: the launcher gives a fresh one each launch); the level's pick follows
 // settings.quick_mode (set it first)
 void shuffle_quick_start(Settings& settings, std::uint32_t random);
-void shuffle_split_screen(Settings& settings, std::uint32_t random);   // the Split Screen page's time of day and weather Shuffle boxes, on the launch's copy
+void shuffle_atmosphere(Settings& settings, std::uint32_t random);   // the home page's time of day and weather Shuffle boxes, on the launch's copy (Career and Split Screen)
 bool skater_is_custom(int skater);      // rows 13..16, the four custom skaters (placeholder models until the player makes one)
 // The Quick Start's Skater list (and its Shuffle): every row but the fourth created skater (16), which the game's create screens never offer. A created skater
 // (13..15, Custom Skater A..C) plays as the player's newest career save has it, or as the game makes one (standalone_options.cpp load_saved_custom_skaters)
@@ -297,6 +351,8 @@ bool quick_skater_offered(int skater);
 // competitions, not Chopper Drop and Skatepark Heaven, which have none, nor Downhill Jam, Skate Park and Warehouse, whose rows are Hangar's copied and whose
 // items the game never shows). The game's DLL has the same list (standalone_challenge.cpp speed_run_level).
 bool speed_run_level(int level);
+// A board level (scores.hpp: THPS2 0..13, THPS1 14..22) with Arcade's speed run: speed_run_level for THPS2, THPS1's goal rows 0,1,2,4,5,7 (not its contests)
+bool board_speed_run_level(int level);
 // Why a Split Screen cannot start with these devices ("" when it can): one controller given to both players
 std::string split_device_clash(const Settings& settings);
 int skater_style_count(int skater);     // styles the row has in retail's table (THawk2.exe): 2 (A, B), Tony 3 (C opens with "All skaters available"), Spider-Man 4
@@ -335,6 +391,12 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
                                                                   const std::string& music_dir = "", const std::string& scores_file = "",
                                                                   const std::string& texture_pack_dir = "", const std::string& true_colour_dir = "",
                                                                   const std::string& lit_textures_file = "", const std::string& stats_file = "");
+
+// The old Saves\camera.txt (until 2026-12-13) as the game wrote it (the camera's id 0..4 and a line end): the id, or 0 (Default close) for anything else, an empty or missing file too
+int parse_camera_file(std::string_view text);
+// The camera a launch starts on: Default close (0) with Remember last used camera off or in a Split Screen; else the remembered one, Default close when the views
+// lack it (High, Low or Wide with Classic)
+int start_camera(const Settings& settings);
 
 // "Upscaled textures" takes effect: ticked, with smooth textures and texture detail on (mip maps)
 // "True-colour textures" takes effect: ticked, and the PC port's bitmaps are the ones in use (the PlayStation textures are 15-bit at source)

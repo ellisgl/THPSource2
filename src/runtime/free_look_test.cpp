@@ -331,7 +331,7 @@ int main() {
         const Row rows[] = {
             {{0, true, 2, false, false}, true},       // the simpler follow
             {{0, true, 0x19, false, false}, true},    // the landing follow
-            {{1, true, 1, false, false}, false},      // player two (the standalone writes only the first pad)
+            {{1, true, 1, false, false}, true},       // player two (a Split Screen's second camera)
             {{0, false, 1, false, false}, false},     // no skater followed (a replay's point shot)
             {{0, true, 0x17, false, false}, false},   // the point camera: a level point swings to the skater
             {{0, true, 0x18, false, false}, false},   // the death camera
@@ -421,6 +421,28 @@ int main() {
             }
         }
         fp::set_pacing(fp::Pacing{});
+    }
+
+    {   // Arcade Mode's menu camera: hold() keeps a look for both players while switched off by the player, release() puts the switch back and the look home
+        fl::reset();
+        CHECK(!fl::enabled());
+        const fl::Look held{0x280, 0x60, 0, 0};
+        fl::hold(held);
+        CHECK(fl::enabled());
+        fl::advance(0, 256, true);   // (CameraKit::update allows every camera while a look is fixed)
+        fl::advance(1, 256, true);
+        CHECK(fl::look(0) == held && fl::look(1) == held);
+        fl::release();
+        CHECK(!fl::enabled());
+        CHECK(fl::look(0).at_rest() && fl::look(1).at_rest() && !fl::state().moved);
+        fl::Config on;
+        on.enabled = true;
+        fl::set_config(on);
+        fl::hold(held);
+        fl::hold(held);   // a second hold keeps the switch the player had before the first
+        fl::release();
+        CHECK(fl::enabled());
+        fl::reset();
     }
 
     if (g_failures == 0) {

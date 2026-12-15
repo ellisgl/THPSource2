@@ -81,8 +81,8 @@ void FrontScreens::set_status(std::uint32_t, std::uint32_t status) {
 
 // 0x0044b240: the career cash in the corner while the end-of-level menu of a career run is up
 void FrontScreens::print_demo() {
-    if (global_word(m_, front::kGameMode) != 1 || global_word(m_, front::kStatus) != 0xe) {
-        return;
+    if (global_word(m_, front::kGameMode) != 1 || global_word(m_, front::kStatus) != 0xe || host_options().arcade) {
+        return;   // Arcade: its runs are mode 1 but no cash is spent, so no cash in the corner (the person, 2026-12-12)
     }
     const std::uint32_t config = 0x00568a6c + word_at(m_, global_word(m_, front::kPlayer) + 0x2cc0) * 0x104;     // TrickConfig_FindByCharacter
     std::int32_t cash = int_at(m_, config + 8);
@@ -286,6 +286,19 @@ void FrontScreens::init() {
         }
     }
 
+    if (host_options().arcade) {
+        // Arcade's end-of-run menu: RETRY, CHANGE LEVEL, QUIT (no WATCH REPLAY, 2026-12-11). CHANGE LEVEL and QUIT both go home (2026-12-13), the
+        // Arcade menu opening on CAREER or on QUIT GAME; FrontScreens::arcade_line_chosen
+        delete_menu(front::kMenuEnd);
+        arcade_write_lines();
+        menu = make(front::kMenuEnd, 0x14f);
+        cmenu_add_entry(menu, competition_name());
+        cmenu_add_entry(menu, 0x7ff0fee0);   // "CHANGE LEVEL" (front_update_late.cpp kArcadeChangeLevel)
+        add(menu, kQuit);
+        cmenu_centre_y(menu);
+        cmenu_set_line(menu, 0);
+    }
+
     menu = make(front::kMenuReplayFull, 0x14f);
     add(menu, kPlayReplay);
     add(menu, kHighlights);
@@ -318,7 +331,9 @@ void FrontScreens::init() {
 
     menu = make(front::kMenuHeat, 0x14f);
     for (std::uint32_t cell : {kNextHeat, kWatchReplay, kEndCompetition, kQuit}) {
-        add(menu, cell);
+        if (cell != kWatchReplay || !host_options().arcade) {   // Arcade's menus have no WATCH REPLAY (2026-12-11)
+            add(menu, cell);
+        }
     }
     cmenu_centre_y(menu);
 

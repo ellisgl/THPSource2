@@ -157,7 +157,8 @@ int main() {
         CHECK(heaven_night.look.grade[OT_HAL_ATMOSPHERE_SKY][0] > skate_street_night.look.grade[OT_HAL_ATMOSPHERE_SKY][0]);
         CHECK(skate_street_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0] > venice_night.look.grade[OT_HAL_ATMOSPHERE_WORLD][0]);   // the inside keeps its lights: half the curve
         CHECK(warehouse_night.look.daylight[0] == 1.0f && warehouse_night.look.daylight[1] == 1.0f);
-        CHECK(skate_street_night.look.daylight[0] == 1.0f && skate_street_night.look.daylight[1] == 0.0f);
+        CHECK(skate_street_night.look.daylight[0] == 1.0f && skate_street_night.look.daylight[1] == 0.0f && skate_street_night.look.daylight[2] == 1.0f);
+        CHECK(atmo::evaluate(noon, 3, 0x00000000, 0x80000000, 0.5f).look.daylight[2] == 0.0f);   // E4b: New York is outdoors
         CHECK(atmo::evaluate(noon, 12, 0x00000000, 0x80000000, 0.5f).look.daylight[0] == 0.0f);
         atmo::State own_hour;
         own_hour.on = true;
@@ -282,9 +283,39 @@ int main() {
         CHECK(atmo::daylight(noon, 4) > 0.95f && atmo::daylight(night, 4) < 0.05f);
     }
 
+    // E9: the ground mist's field and how thick the hour and the weather make it
+    {
+        atmo::State m;
+        CHECK(atmo::parse("hour=6.0,weather=clear,mist=0.40", m) && std::fabs(m.mist - 0.4f) < 1e-6f);
+        CHECK(atmo::parse("hour=6.0,mist=7", m) && m.mist == 1.0f);
+        CHECK(atmo::parse("hour=6.0", m) && m.mist == 0.0f);
+        atmo::State dawn;
+        dawn.on = true;
+        dawn.hour = 6.5f;
+        CHECK(atmo::mist_density(dawn, 1) > 0.95f);    // School II at dawn: thick
+        CHECK(atmo::mist_density(dawn, 12) == 0.0f);   // the Warehouse: indoors, none
+        atmo::State noon = dawn;
+        noon.hour = 13.0f;
+        CHECK(atmo::mist_density(noon, 1) == 0.0f);    // midday, clear: none
+        noon.weather = atmo::kSunny;
+        CHECK(atmo::mist_density(noon, 1) == 0.0f);
+        noon.weather = atmo::kRain;
+        CHECK(atmo::mist_density(noon, 1) > 0.95f);    // rain: thick at any hour
+        noon.weather = atmo::kOvercast;
+        CHECK(atmo::mist_density(noon, 1) > 0.3f && atmo::mist_density(noon, 1) < 0.7f);
+        atmo::State night = dawn;
+        night.hour = 23.5f;
+        CHECK(atmo::mist_density(night, 4) > 0.2f && atmo::mist_density(night, 4) < 0.5f);
+        atmo::State own = dawn;
+        own.hour = -1.0f;   // the level's own hour: School II's 12.5 h, none
+        CHECK(atmo::mist_density(own, 1) == 0.0f);
+        dawn.weather = atmo::kSunny;
+        CHECK(atmo::mist_density(dawn, 1) < 0.5f);
+    }
+
     // W3: the sky
-    CHECK(atmo::parse("hour=23.5,moon=full,rare=off", s) && s.moon_full && !s.rare);
-    CHECK(atmo::parse("hour=23.5,moon=real", s) && !s.moon_full && s.rare);
+    CHECK(atmo::parse("hour=23.5,moon=full,rare=off", s) && !s.rare);   // moon= is accepted and ignored
+    CHECK(atmo::parse("hour=23.5,moon=real", s) && s.rare);
     {
         // the sun crosses in 14 hours, is up at noon and down at night, and sets on the side the level's own light comes from (Philadelphia: +X)
         const auto noon_bodies = atmo::sky_bodies(12.5f, 6);
@@ -300,9 +331,9 @@ int main() {
         const auto before_rise = atmo::sky_bodies(5.49f, 6);
         const auto after_rise = atmo::sky_bodies(5.51f, 6);
         CHECK(std::fabs(before_rise.sun[0] - after_rise.sun[0]) < 0.01f && std::fabs(before_rise.sun[2] - after_rise.sun[2]) < 0.01f);
-        // the moon's phase: new on 2000-01-06, full on 2000-01-21, new again a month on
-        CHECK(std::fabs(atmo::moon_phase(947182440.0)) < 1e-3f || std::fabs(atmo::moon_phase(947182440.0) - 1.0f) < 1e-3f);
-        CHECK(std::fabs(atmo::moon_phase(947182440.0 + 14.765 * 86400.0) - 0.5f) < 1e-3f);
+        // the moon is fixed: the same place at every hour of the night
+        const auto late = atmo::sky_bodies(2.0f, 6);
+        CHECK(std::fabs(late.moon[0] - night_bodies.moon[0]) < 1e-5f && std::fabs(late.moon[1] - night_bodies.moon[1]) < 1e-5f && std::fabs(late.moon_elevation - atmo::kMoonElevation) < 1e-5f);
 
         // the shadow: whole at noon and wherever the clock is off, gone at night; an indoor level keeps it
         atmo::State off;
@@ -568,6 +599,16 @@ int main() {
         CHECK(atmo::surface_target(snow, 1).snow == 0.0f);
         snow.on = false;
         CHECK(atmo::surface_target(snow, 1).snow == 0.0f);
+    }
+
+    // enhancedgraphics.md, E1: the sun's direction at each level's own hour needs nothing of the atmosphere (no state, no hour set): sky_bodies is called
+    // with level_info's own hour (build_sky itself draws nothing at hour = own). A unit vector; above the horizon (up is -y) by day, below at New York's night.
+    for (int level = 0; level <= 12; ++level) {
+        const atmo::SkyBodies own = atmo::sky_bodies(atmo::level_info(level).own_hour, level);
+        const float length = std::sqrt(own.sun[0] * own.sun[0] + own.sun[1] * own.sun[1] + own.sun[2] * own.sun[2]);
+        CHECK(std::fabs(length - 1.0f) < 1e-4f);
+        CHECK(std::fabs(own.sun_elevation) < 1e-3f || (own.sun_elevation > 0.0f) == (own.sun[1] < 0.0f));
+        CHECK(level == 3 ? own.sun_elevation < 0.0f : own.sun_elevation > -1e-3f);   // Chopper Drop (19.5 h) sits on the horizon
     }
 
     std::cout << "atmosphere test ok\n";
