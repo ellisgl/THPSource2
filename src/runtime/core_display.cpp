@@ -1,8 +1,10 @@
+#include "camera_choice.hpp"
 #include "core_views.hpp"
 #include "host_options.hpp"
 #include "seam_addresses_generated.hpp"
 
 #include <bit>
+#include <chrono>
 
 // Phase 4.14c: the display half of main.cpp (0x00467c90 M3D_RenderStage, 0x00468520 Display) and the level launch (0x0046a8d0). Written from the machine code like core_main.cpp: the order of the
 // stack arguments, the 16-bit stores and the x87 clamp of the depth scale decide the retail state. The level launch reports every call into the rest of the game as a service (the level loop,
@@ -15,6 +17,16 @@ using namespace views;
 namespace {
 
 using Word = std::uint32_t;
+
+// not retail: the order the five cameras are cycled in, close to far by the framing's distance (kExtraCameras and the game's two): Low 0x100, the game's close 0x122,
+// its far 0x182, High 0x1a0, Wide 0x230. The ids are the launcher's (0 close, 1 far, 2 High, 3 Low, 4 Wide).
+constexpr int kCameraCycle[5] = {3, 0, 1, 2, 4};
+int camera_cycle_position(int camera) {
+    for (int i = 0; i < 5; ++i) {
+        if (kCameraCycle[i] == camera) return i;
+    }
+    return 0;
+}
 
 constexpr Word kScratch = pcplatform::kScratchBase;
 constexpr Word kNormalizeVector = kScratch + 0x500;       // the vector handed to Math_NormalizeFixed12 (a stack local in retail)
@@ -68,7 +80,15 @@ void CoreKit::display() {
                 set_global_word(m_, 0x00534084, 0);
                 const Word mode = global_word(m_, globals::kGameMode);
                 if (global_word(m_, globals::kNumberOfPlayers) != 2 || mode == 7 || mode == 10) {
-                    set_global_word(m_, 0x0056a860, global_word(m_, 0x0056a860) ^ 1);
+                    if (host_options().camera_views > 2) {   // the launcher's five cameras: round them all; the game's word stays 1 on the far one alone
+                        camera_view_ = kCameraCycle[(camera_cycle_position(camera_view_) + 1) % 5];
+                        set_global_word(m_, 0x0056a860, camera_view_ == 1 ? 1u : 0u);
+                    } else {
+                        set_global_word(m_, 0x0056a860, global_word(m_, 0x0056a860) ^ 1);
+                    }
+                    // not retail: Remember last used camera (host_options.hpp camera_chosen); the camera up, with two the game's word
+                    camera_choice::chosen(host_options(), host_options().camera_views > 2 ? camera_view_ : static_cast<int>(global_word(m_, 0x0056a860) & 1u));
+                    camera_counter_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);   // the counter shows for two seconds after a change
                 }
             }
         } else {
@@ -102,7 +122,23 @@ void CoreKit::display() {
     switch (global_word(m_, kViewportMode)) {
     case 0:
         if (!free_camera) {
-            if (global_word(m_, 0x0056a860) != 0) {
+            // the launcher's three extra cameras (host_options.hpp camera_views), framed as the game's: the framing distance, height and look offset
+            static constexpr Word kExtraCameras[3][3] = {
+                {0x1a0, 0xe6, 0xffffffa6u},   // High: farther up, looking down on the lines
+                {0x100, 0x12, 0xffffff80u},   // Low: close behind and near the ground
+                {0x230, 0x60, 0xffffff70u},   // Wide: well back, the park around the skater
+            };
+            // not retail: the camera up, 1-based, for the Debug mode counter (host_options.hpp camera_shown; the video layer reads and clears it each present)
+            if (std::chrono::steady_clock::now() < camera_counter_until_) {   // only briefly after the player changed the camera
+                host_options().camera_shown = host_options().camera_views > 2 ? camera_cycle_position(camera_view_) + 1 : (global_word(m_, 0x0056a860) != 0 ? 2 : 1);
+            }
+            if (host_options().arcade_menu_view) {
+                // not retail: Arcade's menus always frame the skater from the game's second (far) camera, whatever the player's camera in play (the person, 2026-12-13)
+                camera(0x182, 0x1e, 0xffffff60u);
+            } else if (host_options().camera_views > 2 && camera_view_ >= 2 && camera_view_ < 5) {
+                const Word* extra = kExtraCameras[camera_view_ - 2];
+                camera(extra[0], extra[1], extra[2]);
+            } else if (global_word(m_, 0x0056a860) != 0) {
                 camera(0x182, 0x1e, 0xffffff60u);
             } else {
                 camera(0x122, 0x96, 0xffffff94u);
@@ -158,6 +194,8 @@ void CoreKit::display() {
     const Word second = global_word(m_, kPlayer1);
     const Word first = global_word(m_, kPlayer0);
     auto balance = [&](Word player, Word y) { engine(0x0048ac60, {skater_at(m_, player).field_2f14(), 0xfa0, 0x19, y, 0x78, 0xff, 0xff00}); };
+    // The manual balance meter, left out by the host (HUD hidden, or its own toggle: HostOptions::kHudManual): drawn as retail, its packets not walked (hidden_packets)
+    const Word manual_begin = global_word(m_, kArenaCursor);
     if (second == 0) {
         if (skater_at(m_, first).field_2dd4() != 0 && skater_at(m_, first).field_3210() != 0) {
             engine(0x0048ac60, {skater_at(m_, first).field_2f14(), 0xfa0, 0x1e, 0xc8, 0x78, 0xff, 0xff00});
@@ -169,6 +207,9 @@ void CoreKit::display() {
         if (skater_at(m_, second).field_2dd4() != 0 && skater_at(m_, second).field_3210() != 0) {
             balance(second, 0x150);
         }
+    }
+    if (host_options().hud_part_hidden(HostOptions::kHudManual) && global_word(m_, kArenaCursor) > manual_begin) {
+        host_options().hidden_packets.emplace_back(manual_begin, global_word(m_, kArenaCursor));
     }
     // The host's grind meter (HostOptions::grind_meter): the PC game ported the PlayStation game's horizontal meter (0x0048abf0) but never calls it, so a rail's balance bar (+0x2ef0, a bail
     // at 4000) is invisible. Drawn above each grinding skater's trick names, at the spot of the HUD that names the viewport's layout (Panel::display's own coordinates); not with the HUD off or paused.
@@ -540,7 +581,9 @@ void CoreKit::launch_game(Word level) {
                 set_global_byte(m_, 0x0056b029, 0);
                 set_global_byte(m_, 0x0056b194, 1);
                 set_global_byte(m_, 0x0056b195, 0);
-                set_global_word(m_, 0x0056a860, host_options().default_camera != 0 ? 1u : 0u);   // the level's camera: the first position unless the host asks for the second
+                camera_counter_until_ = {};
+                camera_view_ = host_options().default_camera;   // the level's camera: the first position unless the host asks for another
+                set_global_word(m_, 0x0056a860, camera_view_ == 1 ? 1u : 0u);
                 set_global_word(m_, kViewportMode, 0);
                 const Word mode = global_word(m_, globals::kGameMode);
                 if (global_word(m_, globals::kNumberOfPlayers) == 2 && mode != 7 && mode != 10) {

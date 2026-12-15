@@ -187,6 +187,30 @@ void FrontScreens::display() {
             hint_text(str(kTxtSelect), 0);
         }
         return;
+    case front::kStatusArcade:   // Arcade Mode's main menu and level lists (FrontScreens::arcade_menu_update, arcade_levels_update), over the level
+    case front::kStatusArcadeLevels:
+    case front::kStatusArcadeSettings:
+    case front::kStatusArcadeBoards:
+        if (global_word(m_, front::kMenuRestart) != 0) {
+            cmenu_display(global_word(m_, front::kMenuRestart));
+            hint_text(str(kTxtSelect), 0);
+            if (global_word(m_, front::kStatus) == front::kStatusArcadeLevels) {
+                arcade_to_beat_display();
+            }
+        }
+        return;
+    case front::kStatusArcadeBoard:   // Arcade's High Scores board (FrontScreens::arcade_board_update)
+        arcade_board_display();
+        hint_text(str(kTxtSelect), 0);
+        return;
+    case front::kStatusArcadeGoals:   // Arcade's VIEW GOALS, from the pause (FrontScreens::arcade_goals_update); no PAUSED banner: the title is there
+        arcade_goals_display();
+        hint_text(str(kTxtSelect), 0);
+        return;
+    case front::kStatusArcadeResults:   // Arcade's results screen and free skate card (FrontScreens::arcade_results_update)
+        arcade_results_display();
+        hint_text(str(kTxtSelect), 0);
+        return;
     case 0xf:
         if (ready()) {
             cmenu_entry_off(global_word(m_, front::kMenuReplayFull), str(0x0052e538));
@@ -266,7 +290,10 @@ void FrontScreens::display() {
         sprintf_to(kMusicBuffer, retail_format(m_.cstring(kFmtLabel, 0x10), {m_.cstring(str(0x0052e5d0), 0x40)}, {global_int(m_, kSoundVolumeMusic)}));
         {
             const std::int32_t tracks = s(engine_value(0x004ac010));
-            if (tracks < 1 || global_int(m_, 0x0056a2ec) == 0 || host_options().custom_soundtrack) {
+            if (host_options().custom_soundtrack) {
+                // the custom soundtrack plays: the line reads just its label (SKIP TRACK), no "---" in place of the disc track number the playlist replaced
+                sprintf_to(kTrackBuffer, retail_format(m_.cstring(kFmtString, 0x10), {m_.cstring(str(0x0052e5d4), 0x40)}, {}));
+            } else if (tracks < 1 || global_int(m_, 0x0056a2ec) == 0) {
                 sprintf_to(kTrackBuffer, retail_format(m_.cstring(kFmtLabelDashes, 0x10), {m_.cstring(str(0x0052e5d4), 0x40)}, {}));
             } else {
                 const std::int32_t track = s(engine_value(0x004ac010));

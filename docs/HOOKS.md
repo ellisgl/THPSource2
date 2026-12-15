@@ -117,7 +117,7 @@ off unless `OPENTONY_SESSION_TRACE` is set (`src/hooks/session_trace.cpp`):
 | `OPENTONY_SESSION_NORM=0` | Hash raw words. By default a word that points into the game's memory zones (`0x0056a97c..`, `Mem_Init`) is hashed as an offset from the lowest zone address, because any hook that allocates shifts the zones and every stored heap pointer with them |
 | `OPENTONY_SESSION_MASK=<addr hex>:<len hex>[,...]` | Hash the words overlapping these ranges as zero: cells that hold no game state (the assertion bookkeeping `0x00568638` and `0x0056881c`, process-identity pointers) |
 | `OPENTONY_SESSION_HEAP=1` | Also hash every committed private read/write region into `session.heap` (raw heap hashes differ run to run: absolute pointers) |
-| `OPENTONY_SESSION_WATCH=<addr hex>:<bytes hex>[,...]` | 9, a measurement mode: log every call that passes the address as `session: watch <addr> from <return address> (<four stack words>) at delivery <n>`. `<bytes>` (5 to 16) is the length of the whole instructions there that the jump covers; they are copied to a trampoline as they are, so none may be relative. Hooks own the first bytes of a function even with `OPENTONY_HOOKS=none`, so watch an instruction after them (`Mem_New`: `46f49e:6`; an address that starts with a jump or call is refused). `build/s9/retail_watch.py` runs it on `boot-menu` |
+| `OPENTONY_SESSION_WATCH=<addr hex>:<bytes hex>[,...]` | 9, a measurement mode: log every call that passes the address as `session: watch <addr> from <return address> (<four stack words>) at delivery <n>`. `<bytes>` (5 to 16) is the length of the whole instructions there that the jump covers; they are copied to a trampoline as they are, so none may be relative. Hooks own the first bytes of a function even with `OPENTONY_HOOKS=none`, so watch an instruction after them (`Mem_New`: `46f49e:6`; an address that starts with a jump or call is refused). `scripts/play/retail/watch.py LABEL SESSION DELIVERIES ADDR:BYTES` runs it on a session |
 | `OPENTONY_DELIVERY_LOG=<first>:<last>` | 10g s22, a measurement mode of the lockstep clock: each delivery in that range as `delivery <n>:` and the retail code addresses on the stack above the delivery (the site's callers among them); the standalone's twin is `OT_DELIVERY_LOG` (the site, the native that reached it, the polls and the simulation tick). A capture with a short `OPENTONY_SESSION_TRACE` may leave no log: export it into a full `tony standalone warehouse` run instead |
 
 Use `lockstep-fast`. The game's own `THPCERR.LOG` names the screen (`Shell Screen: 17 - OPTIONS`) and the level load;
@@ -209,6 +209,56 @@ through), `default: "off"` in the manifest and **turned on by the runtime when a
   byte-identical `SkWare_T.trg` in a mod records the same game state as the packaged script in the `portable` scope; the
   full-scope comparison differs only in heap pointers, because the mod index is an allocation the other run lacks).
 
+### Custom pieces
+
+A mod can add new pieces to the park editor. The native builds (Linux and win64) support it, but the hooked 32-bit build
+does not, because there the retail code reads the piece tables at their retail addresses. A custom piece needs:
+
+- **A model in each theme library.** These are `Data\SKED1.PSX` to `Data\SKED4.PSX`, the libraries of the four park themes.
+  Model *n* (placed by object *n*) is the piece whose id is *n*. Each library can hold at most 250 models, so ids go up to
+  `0xf9`, and the retail pieces use `0x00`–`0x96`.
+- **The textures it uses.** They go in the libraries' texture files `Data\SKED1_L.PSX` to `Data\SKED4_L.PSX`.
+- **An entry in `Data\CustomPieces.ini`**, which tells the editor about the piece:
+
+```ini
+; a line starting with ; or # is a comment
+[category]
+name = Custom
+[piece]
+id = 0x97
+position = 0xce
+kind = 0x00
+name = Funbox Ramp
+```
+
+- `[category]` is optional. Its `name` (1 to 31 characters) defaults to `Custom`.
+- `id` is the model's index in all four libraries.
+- `position` is the piece's place in the editor's list. A park file (.prk) stores this byte.
+- `kind` is optional (default 0). It is the kind byte, the same as the retail pieces' byte `+0x24`.
+- `name` is 1 to 31 printable ASCII characters.
+- Numbers are decimal or `0x` hex. Comments go on their own lines.
+
+At boot the standalone (`src/hooks/kits/standalone_pieces.cpp`, after `PCinit`) reads the file through the overlay. It
+copies the editor's three tables into the guest heap with the pieces added:
+
+- the piece records (`0x00528820`), with one id for all four themes;
+- the list of positions (`0x0052a0c0`);
+- the categories (`0x00529e38`), with one more category after the retail ones, holding the custom pieces.
+
+It then points the editor's code at these copies (`src/runtime/custom_pieces.hpp`).
+
+The rules for the file:
+
+- An id must not be a retail piece's id in any theme, and must be at most `0xf9`.
+- A position must be an empty retail position or one after the retail list, and at most `0xfd`.
+- No id or position can be used twice.
+
+A file that breaks any rule, or is over 1 MiB, is left out completely, and every mistake is logged (`pieces: ...`). Without the file, the
+tables are the retail ones. A park that uses custom pieces needs the same mod to load.
+
+Tests: `src/runtime/custom_pieces_test.cpp` (ctest) covers the parser, the checks, and the built tables, walked the way the
+editor walks them.
+
 ## Lockstep clock
 
 Retail paces itself with a 16 ms `timeSetEvent` callback
@@ -232,8 +282,9 @@ meant for headless verification.
 
 ```bash
 tony hooks smoke        # about 35 s, right after `hooks build` + `hooks stage`: any hook that crashes boot or the recorder
-tony gates quick        # about 2 min, while developing: verify, build, smoke, warehouse-idle + warehouse-rail parity, boot-menu session parity, the tests of what changed
-tony gates full         # about 8 min, once, before a commit: everything below, the CPU lane beside the Wine lane
+tony gates feature      # about 1.5 min, a player-facing change: the 64-bit release played under Wine (defaults; --env OT_X=1 with an option on), the 64-bit standalone against retail on boot-menu and warehouse-idle, ctest, the tests of what changed, Linux
+tony gates quick        # about 1.5 min, while porting: verify, the 32-bit build, smoke, warehouse-idle + warehouse-rail parity, boot-menu session parity, the tests of what changed
+tony gates full         # about 9 min, once, before a commit: everything below, the CPU lane beside the Wine lane; the standalone steps run the 64-bit build only
 ```
 
 `tony gates` runs the commands below as a graph of steps: a CPU lane (native build, ctest, `verify --all`, pytest with
@@ -496,7 +547,9 @@ pointers in a session image belong to a heap this program does not have, so thos
 | `OT_INPUT_LOG=<file>` | scripted input, one event a line: `<poll> key down\|up <hex scan code>`, `<poll> mouse <x> <y> [buttons]`, `<poll> pad down\|up <button>` (SDL's numbers, 0 south .. 14 d-pad right), `<poll> pad axis <n> <value>` (poll 0 is the first `PCInput_Poll`; display coordinates). `scripts/input_log_to_script.py RUN/input.txt -o x.txt` turns a player's play log into one (the log's lines carry `poll N` since 2026-11-16) |
 | `OT_INPUT_TRACE=1` | log each poll that changed the held keys, the action masks or the pad (`pad buttons <hex> axes lx ly rx ry lt rt joystick x y`; a scripted pad needs no controller, its values hold until changed); with `OT_FREELOOK`, also `input poll N: free look yaw Y pitch P step S` (S: the camera's quick steering step, 0 the game's own) at each poll where player one's look changed |
 | `OT_FREELOOK=spring\|stay` | the free look (camera plan C4; `runtime/free_look.hpp`, `standalone_freelook.cpp`): the look stick turns player one's in-level camera about the skater and it springs back when let go (`stay` acts as spring until C9). Reach: a third of a turn each side, tilt up a sixteenth of a turn, down an eighth (`kYawMax`, `kPitchUpMax`, `kPitchDownMax`); radial dead zone 8000, squared curve. Pad only, one stick (`OT_FREELOOK_STICK=left\|right`, default right: the one that does not move the skater with the default "Movement stick: Left"). When (C5): player one's camera while it follows its skater in the follow modes (1, 2, 0x19); in the end-of-run swing (`0x00568658` == 1), a replay (`0x0056e5d8` == 2), the point and death cameras the stick is ignored and the look eases home; a camera built or reset behind the skater starts home; the look steps only on an update that followed an input poll (the level start's warm-up updates have none). The look is visual only: the state 1 air lean (`skater_action_step.cpp`) asks where the game's own camera would be (`freelook::stock_offset`), so up/down in the air means what it means without the look. Unset: the game's camera, byte for byte; `run.txt` prints `options: free look spring, right stick`. `OT_FREELOOK_SENS` (1 to 10, default 5) and `OT_FREELOOK_INVERT` (`x`, `y`, `xy`) set the sensitivity and the inversion; the launcher sets all four (Gamepad page, "Camera stick") |
-| `OT_SPEED_RUN_TEST=ticks` | a test switch of the quick start's Goals Speed Run (`standalone_challenge.cpp`): at that much game time (60 a second) the run's goals are given, which a headless run cannot get, so the finish, the score line and the run's end can be checked; it also has the run pass its goals screen by itself (a speed run otherwise waits there for Play). Unset: nothing |
+| `OT_CAREER_TEST=polls[:mask]` | a test switch of Arcade's CAREER (`standalone_challenge.cpp`, ArcadeMode.md A11): that many polls into a run the goals of `mask` (default 0x1f) are given, which a headless run cannot get, so the progress file, the results' goals line and what opens can be checked; the run also passes its goals screen by itself. Unset: nothing |
+| `OT_SPEED_RUN_TEST=ticks` | a test switch of the quick start's Goals Speed Run (`standalone_challenge.cpp`): at that much game time (60 a second) the run's goals are given, which a headless run cannot get, so the finish, the score line and the run's end can be checked; it also has the run pass its goals screen by itself (a speed run otherwise waits there for Play), sets the goals-got count (`player+0x31e4`) and adds $1000 to the skater's cash, as real goals would (the run must take it back). Unset: nothing |
+| `OT_SPEED_RUN_TEST_GOALS=mask` | with `OT_SPEED_RUN_TEST`: only these of the run's goals are given (bit N goal N+1, e.g. `0x3`), an unfinished run to end with END RUN. Unset: every goal |
 | `OT_COMPETITION_TEST=score` | a test switch of the quick start's Competition Session (`standalone_challenge.cpp`): the trick score is held at that value while a heat is played, so the judges, the medal and the score line can be checked headless. Unset: nothing |
 | `OT_MUSIC_NAME_TEST=band\|title` | a test switch of the song's name (`standalone_music.cpp`): that name comes up at each level's start as a song's would (the headless runs play no song), so its place on a wide picture can be checked (`OT_HUD_ANCHOR`, `Mess::display`'s `hud_messages`). Unset: nothing |
 | `OT_FREELOOK_FIXED=yaw,pitch[,distance]` | a test switch of the free look (`runtime/free_look.hpp`, `standalone_freelook.cpp`): the in-level camera held turned by these offsets, for both players (C numbers: `0x400,0`, `-0x555,0x100`). 12-bit angles: +yaw puts the camera on the skater's right looking left, +pitch raises it and looks down; the distance is added where the game's distance `0x00524a98` enters the camera's running average. The offsets are added where the camera code reads its spin (`+0x5b4`) and pitch (`0x00524a94`); nothing is written to guest memory. Unset: the game's camera, byte for byte. `opentony_free_look_camera_test` checks each offset against the game's own word holding it, on the camera fixtures' retail states |
@@ -564,7 +617,7 @@ method that ignores `this`; the window base's element services (`virtual_delete`
 arguments and the native that made it (lines `kit: watch: ...` in the run's `run.txt`); `OT_DELIVERY_LOG=<first>:<last>` logs each clock delivery in that range with its
 site (`Game_FrameTick` / `WINMAIN_Sleep`), the native that reached it, the input polls and the simulation tick, and the player's skater position, state and vertical speed;
 `OT_DELIVERY_WORDS=<hex offset>,...` adds those words of the skater to each line (` w <offset>=<value>`: the score, the trick button, the animation id), for comparing a frame
-rate with another at equal ticks (`build/fr/trick.py`, F1.5). `OT_DELIVERY_GWORDS=<hex address>,...` does the same for absolute guest words (` g <address>=<value>`, e.g. the camera object).
+rate with another at equal ticks (`scripts/play/replay/tricks.py`, F1.5). `OT_DELIVERY_GWORDS=<hex address>,...` does the same for absolute guest words (` g <address>=<value>`, e.g. the camera object).
 
 ## Adding a hook
 

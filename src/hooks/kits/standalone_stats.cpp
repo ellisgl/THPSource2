@@ -3,10 +3,14 @@
 // Unset, nothing is installed and nothing is read.
 #include "standalone_stats.hpp"
 
+#include "standalone_options.hpp"  // speed_run_cash_taken: a speed run's cash, given back to the record, still counts here
 #include "standalone_scores.hpp"   // scores_combo: a visit's biggest combo goes on the score file's combo board
 #include "stats_collector.hpp"
 
 #include "guest_arena.hpp"
+#include "kit_bridge.hpp"
+#include "../../runtime/host_options.hpp"
+#include "../../runtime/gap_hooks.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -19,6 +23,10 @@
 #include <cstdlib>
 #include <ctime>
 #include <memory>
+#include <algorithm>
+#include <set>
+#include <vector>
+#include <utility>
 #include <string>
 
 namespace opentony::kitdll {
@@ -94,6 +102,199 @@ std::wstring environment_wide(const wchar_t* name) {
     return value;
 }
 
+// The game's gap checklist (Options > Gaps, options_gaps.cpp) asks here whether a gap was found: the stats file's gaps (stats::gaps_found, by level and name
+// without case, as the launcher's level page counts them), so the checklist is the same in every save and a new career starts with the gaps already found.
+// The file is read again when its size or time changed (a visit written since); the save's own bits are not read and not changed.
+std::filesystem::path g_stats_path;
+std::uintmax_t g_gaps_size = static_cast<std::uintmax_t>(-1);
+std::filesystem::file_time_type g_gaps_time{};
+std::set<std::pair<int, std::string>> g_gaps;
+
+std::set<std::pair<int, std::string>> g_gaps_now;   // landed in this run, before the file has them (a visit is written at its checkpoints)
+
+std::pair<int, std::string> gap_key(std::int32_t level, const std::string& name) { return {level, stats::detail::lower(stats::gap_case(name))}; }
+
+void read_gaps() {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(g_stats_path, ec);
+    const auto time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(g_stats_path, ec);
+    if (!ec && (size != g_gaps_size || time != g_gaps_time)) {
+        g_gaps_size = size;
+        g_gaps_time = time;
+        g_gaps.clear();
+        for (const stats::GapFound& g : stats::gaps_found(stats::load(g_stats_path).visits)) {
+            g_gaps.emplace(g.level, stats::detail::lower(g.name));
+        }
+    }
+}
+
+bool gap_found(std::int32_t level, const char* name) {
+    read_gaps();
+    const auto key = gap_key(level, name != nullptr ? name : "");
+    return g_gaps.count(key) != 0 || g_gaps_now.count(key) != 0;
+}
+
+// "NEW GAP!" when a landed line (no cheat in the visit) has a gap neither the file nor this run had on that level, with Display > HUD's New gap message on
+// (OT_NEW_GAP=1; unset, every gate: none, as retail, which has no such message), in the message layer (Mess_AddMessage) with programs of our own:
+//     NEW GAP! 12/38     (gold, the smaller of the game's sizes)
+//     KINK RAIL          (white, smaller; a long name on two lines, at a space)
+// centred in the upper part of the picture, clear of the skater and the trick string. The game's gap and letter pop (0x00534ec8: 1.5x, then 1x at y 90 for
+// a third of a second) was too big and too quick to read a name in: these grow in a little, hold three and a half seconds and shrink away.
+// The count is the level's different gaps in the file and this run, as the launcher's level page counts them, out of the checklist's total
+// (stats::level_gap_total). The career has every gap given at its completion, before the line lands, so the save cannot say it is new.
+constexpr std::uint32_t kMessFontLoaded = 0x0056ab0c;   // byte: the message layer's font is loaded
+constexpr std::uint32_t kMessDeleteByText = 0x004736c0; // Mess_DeleteByText(text)
+constexpr std::uint32_t kMessAddMessage = 0x004736f0;   // Mess_AddMessage(text, program, stacked, x, y)
+constexpr std::size_t kNewGapLines = 3;                 // the count line and up to two of the name
+constexpr std::size_t kNewGapLineBytes = 48;
+constexpr std::size_t kNewGapLineChars = 32;            // a name line's most characters at the name's size
+constexpr std::uint32_t kStepSize = 0x20;               // a program step (frontend_mess.hpp has its layout)
+constexpr std::uint32_t kSteps = 4;
+constexpr std::int16_t kNewGapX = 256;                  // the middle of the layer's 512 x 240
+constexpr std::int16_t kNewGapY = 70;                   // the count line
+constexpr std::int16_t kNewGapNameY = 85;               // the first line of the name
+constexpr std::int16_t kNewGapLineGap = 12;
+constexpr std::uint16_t kHeadScale = 0xb0;              // 0x100 is the game's gap messages' size
+constexpr std::uint16_t kNameScale = 0x90;
+constexpr std::uint16_t kHoldTicks = 105;               // 30 Hz message ticks: three and a half seconds
+bool g_new_gap_message = false;
+std::uint32_t g_new_gap_text[kNewGapLines] = {};
+std::uint32_t g_head_program = 0;
+std::uint32_t g_name_program = 0;
+
+void put16(volatile std::uint8_t* at, std::uint32_t offset, std::uint16_t value) {
+    at[offset] = static_cast<std::uint8_t>(value & 0xff);
+    at[offset + 1] = static_cast<std::uint8_t>(value >> 8);
+}
+
+void write_step(std::uint32_t address, std::uint16_t duration, std::uint16_t scale_from, std::uint16_t scale_to, const std::uint8_t (&rgb)[3], std::int8_t next) {
+    volatile std::uint8_t* step = arena::host<volatile std::uint8_t>(address);
+    for (std::uint32_t k = 0; k < kStepSize; ++k) {
+        step[k] = 0;
+    }
+    put16(step, 0x00, duration);
+    step[0x02] = 1;   // (as in every retail program)
+    step[0x03] = 0;   // centred, as the game's pop
+    put16(step, 0x04, scale_from);
+    put16(step, 0x06, scale_to);
+    for (std::uint32_t k = 0; k < 3; ++k) {
+        step[0x08 + k] = rgb[k];
+        step[0x0b + k] = rgb[k];
+    }
+    put16(step, 0x12, static_cast<std::uint16_t>(kNewGapX));
+    put16(step, 0x16, static_cast<std::uint16_t>(kNewGapX));   // y is 0: each line's own comes with Mess_AddMessage
+    step[0x1e] = static_cast<std::uint8_t>(next);
+}
+
+// grow from nothing past the size, settle, hold, shrink away
+std::uint32_t make_program(std::uint16_t scale, const std::uint8_t (&rgb)[3]) {
+    const std::uint32_t program = arena::heap_allocate(kStepSize * kSteps);
+    if (program == 0) {
+        return 0;
+    }
+    const std::uint16_t over = static_cast<std::uint16_t>(scale * 6 / 5);
+    write_step(program + 0 * kStepSize, 4, 0, over, rgb, 1);
+    write_step(program + 1 * kStepSize, 3, over, scale, rgb, 1);
+    write_step(program + 2 * kStepSize, kHoldTicks, scale, scale, rgb, 1);
+    write_step(program + 3 * kStepSize, 8, scale, 0, rgb, 0);
+    return program;
+}
+
+// the gap's name in the message's capitals, on at most two lines broken at a space
+std::vector<std::string> new_gap_name_lines(const std::string& name) {
+    std::string shown = stats::shown_name(name);
+    for (char& c : shown) {
+        c = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    std::vector<std::string> lines;
+    std::string rest = shown;
+    while (!rest.empty() && lines.size() < kNewGapLines - 1) {
+        if (rest.size() <= kNewGapLineChars || lines.size() == kNewGapLines - 2) {
+            lines.push_back(rest.substr(0, kNewGapLineBytes - 1));
+            break;
+        }
+        std::size_t cut = rest.rfind(' ', kNewGapLineChars);
+        if (cut == std::string::npos || cut == 0) {
+            cut = rest.find(' ');
+        }
+        if (cut == std::string::npos) {
+            lines.push_back(rest.substr(0, kNewGapLineBytes - 1));
+            break;
+        }
+        lines.push_back(rest.substr(0, cut));
+        rest = rest.substr(cut + 1);
+    }
+    return lines;
+}
+
+int gaps_on_level(std::int32_t level) {
+    int count = 0;
+    for (const auto& key : g_gaps) {
+        count += key.first == level ? 1 : 0;
+    }
+    for (const auto& key : g_gaps_now) {
+        count += key.first == level && g_gaps.count(key) == 0 ? 1 : 0;
+    }
+    return count;
+}
+
+void show_new_gap(int found, int total, const std::string& name);
+
+void gap_landed(std::int32_t level, const std::string& name) {
+    const int total = stats::level_gap_total(level);
+    if (total == 0) {
+        return;   // the park and the levels with no checklist
+    }
+    read_gaps();
+    const auto key = gap_key(level, name);
+    if (key.second.empty() || g_gaps.count(key) != 0 || !g_gaps_now.insert(key).second) {
+        return;
+    }
+    const int found = std::min(gaps_on_level(level), total);
+    log_line("options: stats: new gap '" + name + "' (" + std::to_string(found) + "/" + std::to_string(total) + ")");
+    show_new_gap(found, total, name);
+}
+
+void show_new_gap(int found, int total, const std::string& name) {
+    if (!g_new_gap_message || retail<std::uint8_t>(kMessFontLoaded) == 0 || runtime::host_options().hide_hud) {
+        return;
+    }
+    if (g_head_program == 0) {
+        static constexpr std::uint8_t kGold[3] = {0xff, 0xc8, 0x30};
+        static constexpr std::uint8_t kWhite[3] = {0xff, 0xff, 0xff};
+        g_head_program = make_program(kHeadScale, kGold);
+        g_name_program = make_program(kNameScale, kWhite);
+        if (g_head_program == 0 || g_name_program == 0) {
+            g_head_program = 0;
+            return;
+        }
+    }
+    std::vector<std::string> lines{"NEW GAP! " + std::to_string(found) + "/" + std::to_string(total)};
+    for (std::string& line : new_gap_name_lines(name)) {
+        lines.push_back(std::move(line));
+    }
+    for (std::uint32_t& text : g_new_gap_text) {
+        if (text == 0) {
+            text = arena::heap_allocate(kNewGapLineBytes);
+            if (text == 0) {
+                return;
+            }
+            arena::host<volatile char>(text)[0] = 0;
+        }
+        call_native_or_seam(kMessDeleteByText, {text});   // a message still up from the gap before
+    }
+    for (std::size_t k = 0; k < lines.size() && k < kNewGapLines; ++k) {
+        volatile char* at = arena::host<volatile char>(g_new_gap_text[k]);
+        const std::size_t n = std::min(lines[k].size(), kNewGapLineBytes - 1);
+        for (std::size_t c = 0; c < n; ++c) {
+            at[c] = lines[k][c];
+        }
+        at[n] = 0;
+        const std::int32_t y = k == 0 ? kNewGapY : kNewGapNameY + static_cast<std::int32_t>(k - 1) * kNewGapLineGap;
+        call_native_or_seam(kMessAddMessage, {g_new_gap_text[k], k == 0 ? g_head_program : g_name_program, 0, 0, static_cast<std::uint32_t>(y)});
+    }
+}
+
 void install() {
     g_checked = true;
     const std::wstring file = environment_wide(L"OT_STATS_FILE");
@@ -104,6 +305,10 @@ void install() {
     g_collector->set_combo_sink([](std::int32_t level, std::int32_t skater, std::int64_t points, std::uint32_t tricks) {
         scores_combo(level, skater, points, static_cast<int>(tricks));
     });
+    g_stats_path = std::filesystem::path(file);
+    g_new_gap_message = environment_wide(L"OT_NEW_GAP") == L"1";
+    opentony::runtime::gaphooks::hooks().gap_found = gap_found;
+    g_collector->set_gap_sink(gap_landed);
     std::atexit([] { stats_shutdown(); });   // ExitProcess runs the DLL's exit list: a visit still open is written
     log_line("options: stats: " + std::string(reinterpret_cast<const char*>(std::filesystem::path(file).u8string().c_str())) + " (visits to a level are appended)");
 }
@@ -152,6 +357,9 @@ public:
     }
     void goal_text(std::int32_t level, int goal, char* out, std::size_t size) const override {
         out[0] = 0;
+        if (opentony::scores::is_thps1(level)) {
+            level -= opentony::scores::kThps1First;   // THPS1's row in the THPS1 set
+        }
         if (level < 0 || level > 12 || goal < 0 || goal > 9) {
             return;
         }
@@ -172,6 +380,14 @@ void stats_each_poll() {
     if (!g_collector) {
         return;
     }
+    // OT_NEW_GAP_PREVIEW=POLL: a sample message at that poll, to see its look headless (scripts/play/qs/shots.py); unset in play
+    static const long preview = [] {
+        const char* at = std::getenv("OT_NEW_GAP_PREVIEW");
+        return at != nullptr ? std::strtol(at, nullptr, 10) : 0L;
+    }();
+    if (preview > 0 && platform_input_polls() == static_cast<std::uint32_t>(preview)) {
+        show_new_gap(12, 38, "[WORLDS SECOND MOST OBVIOUS GAP]");
+    }
     statscol::Sample s;
     s.loop_exit = retail<std::uint32_t>(kLoopExit);
     s.player = retail<std::uint32_t>(kPlayerOne);
@@ -185,6 +401,9 @@ void stats_each_poll() {
     s.pause2 = retail<std::uint32_t>(kPause2);
     s.game_time = retail<std::uint32_t>(kSimulationTime);
     s.level = retail<std::uint8_t>(kCustomPark) != 0 ? 13 : static_cast<std::int32_t>(retail<std::uint32_t>(kLevel));
+    if (runtime::host_options().level_set == 1 && s.level >= 0 && s.level < 9) {
+        s.level += opentony::scores::kThps1First;   // THPS1's levels in the THPS1 set (plans thps1.md T3): their own ids in the stats and score files
+    }
     s.cheat = cheat_on_now();
     if (statscol::in_level_loop(s) && plausible_object(s.player)) {   // the player is followed only while the loop runs
         s.have_player = true;
@@ -205,7 +424,8 @@ void stats_each_poll() {
         s.best_combo_tricks = retail<std::uint16_t>(s.player + kSkaterBestComboTricks);
         s.score = retail<std::uint32_t>(s.player + kSkaterScore);
         if (s.mode == 1 && s.skater >= 0 && s.skater < static_cast<std::int32_t>(opentony::scores::kSkaterNames.size())) {
-            s.cash = retail<std::uint32_t>(kCareerRecords + static_cast<std::uint32_t>(s.skater) * kCareerRecordSize + 4);
+            // (a speed run gives its cash back to the record every poll: what it gave back is added, so the stats count it as earned)
+            s.cash = retail<std::uint32_t>(kCareerRecords + static_cast<std::uint32_t>(s.skater) * kCareerRecordSize + 4) + speed_run_cash_taken(s.skater);
         }
         if (s.mode == 1) {
             s.goals = retail<std::uint32_t>(kGoalsGot) & 0x3ffu;
@@ -217,6 +437,29 @@ void stats_each_poll() {
         s.stack = &stack;
     }
     g_collector->poll(s, std::time(nullptr));
+}
+
+bool stats_highlights(arcade_results::Highlights& out) {
+    if (!g_collector) {
+        return false;
+    }
+    const statscol::Collector::Highlights h = g_collector->highlights();
+    if (!h.valid) {
+        return false;
+    }
+    out.valid = true;
+    out.skated_ms = h.skated_ms;
+    out.best_combo = h.best_combo;
+    out.best_combo_tricks = h.best_combo_tricks;
+    out.longest_grind_ms = h.longest_grind_ms;
+    out.longest_manual_ms = h.longest_manual_ms;
+    out.gaps = h.gaps;
+    out.new_gaps = 0;
+    for (const std::string& name : h.gap_names) {
+        out.new_gaps += g_gaps_now.count(gap_key(h.level, name)) != 0 ? 1 : 0;
+    }
+    out.cheat = h.cheat;
+    return true;
 }
 
 void stats_shutdown() {

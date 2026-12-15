@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a retail power-up trace NDJSON (Phase 4.4c probe build/p44c/powerup_trace.py:
+"""Turn a retail power-up trace NDJSON (Phase 4.4c probe powerup_trace.py (lost; scripts/play/capture/*_trace.py are the pattern):
 Powerup_Update 0x004a8ac0 and CPowerUp__TakeEffect 0x004a86f0) into the compact text
 fixture consumed by src/trg/powerup_object_retail_trace_test.cpp.
 
@@ -40,7 +40,7 @@ def s32(value):
 
 
 def main(trace_path, trg_path, out_path, limit=0):
-    records = [json.loads(line) for line in open(trace_path)]
+    records = [json.loads(line) for line in Path(trace_path).read_text().splitlines(keepends=True)]
     trg = Path(trg_path).read_bytes()
     by_seq = {}
     for record in records:

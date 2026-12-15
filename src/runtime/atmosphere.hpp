@@ -23,19 +23,17 @@ struct State {
     float wind = 0.0f;        // (W5)
     float wet_ground = 1.0f;  // W6: how strongly rain wets the open ground, 0..1 (0: W5's picture)
     float snow_cover = 1.0f;  // W6: how strongly snow settles on the open ground, 0..1 (0: W5's picture)
-    bool moon_full = false;   // W3: the moon is always full; otherwise it has the real date's phase (OT_ATMOSPHERE moon=full|real)
     bool rare = true;         // W3: a shooting star at night (OT_ATMOSPHERE rare=off is the plain sky)
-    float sound = 1.0f;       // W7: the weather's sound, 0..1 under the game's effects level (OT_ATMOSPHERE sound=; 0: none)
-    bool crickets = true;     // W7: crickets on a clear night in an open level (OT_ATMOSPHERE crickets=off)
     bool passing = false;     // Day to Night: the hour passes from morning to night over the run (OT_ATMOSPHERE pass=day; day_progress, pass_hour)
     float day_seconds = 600.0f;   // its morning to night where the run has no clock that counts down (free skate, a speed run): OT_ATMOSPHERE day=<seconds>
+    float mist = 0.0f;        // E9 (enhancedgraphics.md): the player's ground mist, 0..1 (OT_ATMOSPHERE mist=; 0 none)
     float hour_offset = 0.0f; // the hour keys' nudge while it passes (step_hour), kept over the run's own hour
     std::uint32_t revision = 0;   // incremented by every change: a look is worked out again when it differs
 };
 
 [[nodiscard]] State& state();
 
-// OT_ATMOSPHERE=hour=19.5,weather=rain,intensity=0.6,wind=0.2,wet=1.0,cover=1.0,sound=0.8,crickets=off (hour=own: the level's own). False when the text names nothing it understands; the state is then left off.
+// OT_ATMOSPHERE=hour=19.5,weather=rain,intensity=0.6,wind=0.2,wet=1.0,cover=1.0 (hour=own: the level's own). False when the text names nothing it understands; the state is then left off.
 bool parse(const char* text, State& out);
 
 // The setters the live hour keys and the mod menu call. They clamp, and bump the revision.
@@ -78,6 +76,16 @@ struct LevelInfo {
     bool sun_shafts;       // its untextured additive world draws are sunlight through the windows (the Warehouse's beams): faded out at night
 };
 [[nodiscard]] LevelInfo level_info(int level);
+// E2, distance haze (enhancedgraphics.md): a level's haze in world units, independent of the fog option. `start` where it begins, `reach` the distance past the start at which
+// it reaches 63% of its most (h = 1 - exp(-((d - start) / reach)^2)), `falloff` the height above the camera over which it thins to 37%, `warmth` how far it turns warm towards the
+// sun. reach 0: no haze in that level (Skatepark Heaven's space, the park editor's parks).
+struct HazeShape {
+    float start;
+    float reach;
+    float falloff;
+    float warmth;
+};
+[[nodiscard]] HazeShape haze_shape(int level);
 
 // The grade for a scene: `look` for the video, the clear colour (0x00RRGGBB, the level's sky word graded) and the fog colour (graded, in `look.fog`). The colours go in as
 // the game has them after its colour levels. `level` is the game's number (0 Hangar .. 12 Warehouse); the state's hour negative gives the identity. `fog_scale` is the video's
@@ -116,6 +124,9 @@ struct WeatherLook {
 [[nodiscard]] WeatherLook weather_look(const State& state);
 // How bright the day is in a level at the state's hour (the level's own when none), 0..1: the colour of the drops follows it
 [[nodiscard]] float daylight(const State& state, int level);
+// E9, ground mist: how thick the low mist lies over a level's open ground at the state's hour and weather, 0..1 before the player's strength: thick at dawn and in rain,
+// some at night and under overcast or snow, none at midday in clear or sunny weather and none indoors
+[[nodiscard]] float mist_density(const State& state, int level);
 
 // ---- W6: wet ground and settled snow ---------------------------------------------------------------------------------------------------------------------------------
 // How wet the open ground is and how much snow lies on it, 0..1 each, stepped once a scene on the game's own time. Rain wets the ground within half a minute and it drains over
@@ -165,7 +176,9 @@ struct SkyBodies {
 // Where the sun and the moon are at an hour in a level (the sun rises, crosses and sets in 14 hours, and sets on the side the level's own light comes from)
 [[nodiscard]] SkyBodies sky_bodies(float hour, int level);
 // The moon's phase in 0..1 (0 new, 0.5 full) at a Unix time
-[[nodiscard]] float moon_phase(double unix_seconds);
+// the moon is fixed (2026-12-07): a waxing gibbous, about 85 percent lit, at the same place every night
+inline constexpr float kMoonPhase = 0.37f;
+inline constexpr float kMoonElevation = 28.0f;
 // How strong the skater's shadow is, 0..1: 1 at noon and anywhere the clock is off, gone at night (an indoor level keeps it)
 [[nodiscard]] float shadow_strength(const State& state, int level);
 // The sky's draw: one additive triangle list (the vertices' colours are the light to add, alpha 255), empty when there is no sky to show (the level's own hour, an indoor level).

@@ -42,14 +42,14 @@ at rest in that scenario, so the hot spots and the turn steps are not exercised.
 Addresses: `0x004dc530`, `0x004dc5c0`, `0x004dc630`, `0x004dc640`, `0x004dc8a0`, `0x004dc8d0`, `0x004dc9d0`, `0x004dcea0`, `0x004dceb0`, `0x004dd170`, `0x004dd180`. Native: `NetGame::grid_pick`,
 `button_pick`, `column_list_pick`, `right_button_pick`, `arrow_pair_pick`, `arrow_children_pick` (`src/runtime/net_mouse.cpp`); the constant answers (`xor al, al`, `ret 4`) are rows of the replay table.
 
-`build/m12/fuzz_career.py` (random keys through the real menus of a career) stopped on `vcall_004dc530` (the save-card screen's item grid, `Front_SaveCardStateMachine`) and `vcall_004dd180` (the
+`scripts/play/fuzz/career.py` (random keys through the real menus of a career) stopped on `vcall_004dc530` (the save-card screen's item grid, `Front_SaveCardStateMachine`) and `vcall_004dd180` (the
 equipment window, `EquipWindow_Update`): slot 7 of window classes nothing had ported, because the earlier sessions reached only the classes of the main menu, the options and the prompt windows.
-`python build/m10g/vtscan17.py 5183d8 51a800` lists the slots left (see the session's note in PHASE_5_SUMMARY.md). All eleven share one shape: a rectangle test (`NetMouse_HitRect`, a service here as in
+`python scripts/play/port/vtscan.py 5183d8 51a800` lists the slots left (see the session's note in PHASE_5_SUMMARY.md). All eleven share one shape: a rectangle test (`NetMouse_HitRect`, a service here as in
 `Slider_PickByMouse`), the mouse flags (`0x006a13f8`, `0x006a13fc`..`0x006a13fe`), `0x006a1408` (the last id), `0x006a1410` (the list row) and the pending-button store (`0x004e4190`, 16 bits).
 `0x004dc630` is a jump to `0x004dc5c0`; `0x004dc8a0` calls it and sends right on a release; `0x004dc640` and `0x004dc8d0` are the bar-with-arrows classes (`0x004dc7b0`'s siblings).
 
 Probe: group `mouse` of `re/gdb/probes/net_specs.py` (a fake vtable whose slots all go to one stubbed entry, `FAKE_PICK` = `0x004ad9d0`, answering 1 in 60 % of the calls; the window objects with their
 arrows, the item grid; the pointer, the release and changed flags and the pending-key word `0x006a696c` tilted towards the branches). 300 retail calls each, fixture `net-calls-pickA.txt` (the
-first 30 of each committed): every case replays with the return value, the written bytes and the ordered service calls equal. Mutants: `build/m12/mut_pick.py`, `build/m12/mutate_net.py`.
+first 30 of each committed): every case replays with the return value, the written bytes and the ordered service calls equal. Mutants: one-off mut_pick.py over mutate_net.py (deleted); scripts/play/capture/mutate.py is the pattern.
 
 Left: `0x004dc190` (the text entry control's update, the network name entry), `0x004dd390` (the park editor's pointer frame) and the unported slots outside this range (see PHASE_5_SUMMARY.md).

@@ -122,6 +122,7 @@ set(OPENTONY_RUNTIME_SOURCES
     src/runtime/gen_objs_poly.cpp
     src/runtime/gen_face_removal.cpp
     src/runtime/gen_piece_tables.cpp
+    src/runtime/custom_pieces.cpp
     src/runtime/level_gen_maps.cpp
     src/runtime/level_gen_pieces.cpp
     src/runtime/level_gen_edit.cpp
@@ -206,6 +207,8 @@ set(OPENTONY_RUNTIME_SOURCES
     src/runtime/front_update.cpp
     src/runtime/front_load.cpp
     src/runtime/front_shell.cpp
+    src/runtime/level_set.cpp
+    src/runtime/thps1_data.cpp
     src/runtime/front_main.cpp
     src/runtime/shell_helpers.cpp
     src/runtime/shell_bitmap.cpp
@@ -338,7 +341,7 @@ set(OPENTONY_RUNTIME_SOURCES
     src/runtime/psx_env_kit.cpp
     src/runtime/draw_kit.cpp
     src/runtime/atmosphere.cpp
+    src/runtime/particles.cpp
     src/runtime/weather.cpp
-    src/runtime/weather_sound.cpp
     src/runtime/weather_guest.cpp
 )

@@ -94,7 +94,11 @@ enum OtHalDrawFlags {
     OT_HAL_DRAW_ATMOSPHERE = 1u << 12,    /* a world draw of a level with the atmosphere on (weather.md): the vertex colour is the light before the fog, the specular alpha is
                                              255 minus the fog amount, and the class (OtHalAtmosphereClass << OT_HAL_ATMOSPHERE_CLASS_SHIFT) says which grade it gets.
                                              Backends without an atmosphere program draw it as a plain draw */
-    OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK = 3u << 13
+    OT_HAL_DRAW_ATMOSPHERE_CLASS_MASK = 3u << 13,
+    OT_HAL_DRAW_SKY_LIGHT = 1u << 15,     /* the host's sky of an atmosphere (W3: the sun, the moon, the stars): lights, for a backend's glow (enhancedgraphics.md, E4b);
+                                             otherwise drawn as the other flags say. Never in the game's own stream */
+    OT_HAL_DRAW_SOFT = 1u << 16           /* a host particle draw (enhancedgraphics.md, E9: the ground mist) that fades out as it nears the surface behind it, where the backend
+                                             can read the depth; otherwise drawn as the other flags say. Never in the game's own stream */
 };
 #define OT_HAL_ATMOSPHERE_CLASS_SHIFT 13
 
@@ -136,7 +140,7 @@ typedef struct OtHalAtmosphere {
      * surface of the map more than a roof's height above it stays dry and bare. `reflect`: rgb of the sky the wet ground shows at a grazing angle. */
     float surface[4];
     float reflect[4];
-    /* Daylight in an indoor level at night (play fix 2026-12-05). `daylight`: {night 0..1 (the lit textures' `lights_on`), sun shafts 0/1, 0, 0}. A texture on the program's
+    /* Daylight in an indoor level at night (play fix 2026-12-05). `daylight`: {night 0..1 (the lit textures' `lights_on`), sun shafts 0/1, indoor 0/1 (E4b: its lit textures stay on by day), 0}. A texture on the program's
      * pane list (a window, a skylight; not a mural painted on an inside wall) takes the sky class's grade, so it goes the night sky's dark blue; an additive draw of a texture on its
      * beam list (a sunbeam, daylight on glass) is faded out by `night`, and with `sun shafts` 1 so is every untextured additive world draw of the level (the Warehouse's beams
      * under its windows). All zero: nothing changes (the level's own hour). */
@@ -155,6 +159,29 @@ typedef struct OtHalCover {
     float cell;         /* a cell's side, world units */
     const int16_t *top; /* width x height heights, row by row along x */
 } OtHalCover;
+
+/* The Graphical Enhancements' scene values (enhancedgraphics.md): handed to the GL backend once a view, before that view's draws, and only while one of the section's options
+ * is on (no call at all otherwise: no GL call differs). The backend's world pass (E1) reads it. `view_pos`, `view_inv` and `projection` are as in OtHalAtmosphere ({focal, cx, cy,
+ * near / focal}: the game's z is near / Z, so a pixel's Z is projection[3] * focal / z); `level` the game's number, -1 outside a level (nothing is changed then).
+ * E2, distance haze: `haze` {r, g, b (0..1), strength 0..1}; `haze_shape` {start (world units), density (1 / world units), height falloff (world units), sun warmth 0..1};
+ * `sun` {direction in view space (x right, y down, z ahead), 1 when above the horizon}. Strength 0: no haze. E4b, the glow by the hour and the weather: `glow` {the sun's
+ * warmth 0..1 (1 low in the sky), how clear the sky is 0..1 (0 overcast, rain, snow), the halo's spread (1 clear, up to 1.8 in mist, rain and snow), 1 when the host's sky
+ * draws the sun and the moon (OT_HAL_DRAW_SKY_LIGHT)}; all zero: a clear sky. The later fields are the plan's, all zero until their milestones. */
+typedef struct OtHalLook {
+    uint32_t serial;
+    float haze[4];
+    float haze_shape[4];
+    float sun[4];
+    float glow[4];
+    float shafts[4];
+    float lens[4];
+    float weather[4];
+    float view_pos[4];
+    float view_inv[3][4];
+    float projection[4];
+    int32_t look;
+    int32_t level;
+} OtHalLook;
 
 typedef struct OtHalDrawState {
     OtHalHandle texture;  /* OT_HAL_INVALID_HANDLE = untextured */

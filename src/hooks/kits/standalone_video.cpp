@@ -11,8 +11,8 @@
 //   OT_VIDEO_SHOW=1         show the window and follow the wall clock (60 Hz)
 //   OT_PACING=lockstep|realtime   the clock: 1/60 s a frame, the same on every machine (the default), or the wall clock (the default with OT_VIDEO_SHOW)
 //   OT_VIDEO_SHOTS=3,29     the frames whose picture is read back into <dir>/frame_NNNNN.ottx (default: every frame); needs OT_VIDEO_SDL and OT_VIDEO_DIR
-//   OT_AUDIO=off|dummy      off: no sound device (the HAL audio service that makes no sound); dummy: SDL's dummy driver (voices advance in time, nothing is heard);
-//                           otherwise SDL's default driver, which falls back to the dummy one when there is no device
+//   OT_AUDIO=off|dummy|disk off: no sound device (the HAL audio service that makes no sound); dummy: SDL's dummy driver (voices advance in time, nothing is heard);
+//                           otherwise SDL's default driver, which falls back to the dummy one when there is no device; disk: the mix written to OT_AUDIO_FILE (raw float32 stereo, tests)
 //   OT_INPUT_LOG=<file>     scripted keyboard and pointer (standalone_platform.cpp); read by the standalone DLL, so it needs no SDL
 //
 // The player's display options (THPSource2.exe sets them, docs/LAUNCHER.md; unset, the picture is retail's 640 x 480 scaled to the window):
@@ -32,6 +32,13 @@
 //                           a picture decoded later on the worker thread logs its texture again (`missed`, then `replaced`)
 //   OT_HUD_FILTER=sharp     with smooth textures: the 2D layer (HUD, fonts, menus) keeps whole texels, blending only the last output pixel at each texel edge; unset: bilinear
 //   OT_AMBIENT_OCCLUSION=low|high   an experiment, not part of the original look: soft darkening where surfaces meet, from the depth buffer, applied to the 3D world before the 2D layer (8 or 12 taps); unset: none
+//   OT_FILM_GRAIN=1..100            film grain over the world in a level (enhancedgraphics.md, E3); unset: none
+//   OT_VIGNETTE=1..100              darkened corners of the world in a level (E3); unset: none
+//   OT_GLOW=1..100                  lights, sparks and the sun glow softly in a level (E4); with no OT_ATMOSPHERE it also turns the lit-texture list on; unset: none
+//   OT_AMBIENT_FX=1..100            dust in the indoor levels' light beams (E7; read by the runtime, drawn with the rain's pass); unset: none
+//   OT_SUN_SHAFTS=1..100            rays from the sun through gaps in the level (E5), only with a chosen hour (OT_ATMOSPHERE) outdoors and no cloud over the sun; unset: none
+//   OT_HAZE=1..100                  distance haze (enhancedgraphics.md, E2): soft air over distant scenery, from the depth, in the level's fog colour; unset: none
+//   OT_WORLD_DEBUG=distance         a check of the world pass (enhancedgraphics.md, E1): the world's pixels become bands of their distance, 4096 units each; unset: none
 //   OT_SCALING=smooth|sharp|nearest|crt    how the target is scaled to the window: bilinear (the default), whole pixels with antialiased edges, nearest, or a CRT (scanlines that follow the
 //                           target's lines, a soft blur across them, a faint aperture mask from four output pixels a line; a target larger than the window is box-filtered instead)
 //   OT_CRT_CURVE=1          the picture bent as on a curved tube (a barrel warp, rounded corners, black outside), with any OT_SCALING and any target size
@@ -63,6 +70,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -289,6 +297,9 @@ bool g_show_fps = false;
 bool g_log_fps = false;   // OT_FPS=log: the counter also goes to the log, once a half second
 std::string g_screenshots;          // the directory; empty = no screenshot key
 std::int32_t g_picture_width = 640;   // the mode: the size the game draws in
+std::int32_t g_picture_height = 480;
+int(__cdecl* g_camera_shown)() = nullptr;   // standalone_options.cpp: the camera drawn since the last present (the launcher's Debug mode counter; null without it)
+int(__cdecl* g_hold_present)() = nullptr;                 // standalone_options.cpp: the frame is not shown (the shell between two Arcade levels)
 bool g_picture_stretch = false;       // OT_ASPECT=stretch: the picture fills the window, so it has no shape of its own
 bool g_shot_key_down = false;
 int(__cdecl* g_take_shot_hotkey)() = nullptr;   // standalone_platform.cpp: the screenshot hotkey the launcher's Hotkeys tab set (F8 unless it says otherwise)
@@ -451,6 +462,39 @@ void draw_fps() {
     g_inner->draw(&state, OT_HAL_TRIANGLES, quads.data(), static_cast<std::uint32_t>(quads.size()));
 }
 
+// the launcher's Debug mode: the camera up and how many the view button goes round ("3/5") at the right edge, halfway down, in the frame counter's digits
+void draw_camera(int shown) {
+    const int camera = shown & 0xffff, views = shown >> 16;
+    if (camera < 1 || camera > 9 || views < 1 || views > 9) {
+        return;
+    }
+    const float cell = 3.0f;
+    const float width = 11.0f * cell;   // digit, slash, digit: 3 + 1 + 3 + 1 + 3 cells
+    const float left = static_cast<float>(g_picture_width) - width - 6.0f;
+    const float top = static_cast<float>(g_picture_height) * 0.5f - 2.5f * cell;
+    std::vector<OtHalVertex> quads;
+    put_rectangle(quads, left - cell, top - cell, width + 2.0f * cell, 7.0f * cell, 0xff000000u);
+    const auto digit = [&](int value, float x) {
+        const std::uint8_t* rows = kDigits[value];
+        for (int row = 0; row < 5; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                if ((rows[row] & (4 >> column)) != 0) {
+                    put_rectangle(quads, x + static_cast<float>(column) * cell - 0.5f, top + static_cast<float>(row) * cell - 0.5f, cell, cell, 0xffffe000u);
+                }
+            }
+        }
+    };
+    digit(camera, left);
+    for (int row = 0; row < 5; ++row) {   // the slash: bottom left to top right over three columns
+        const int column = row == 0 ? 2 : row == 4 ? 0 : 1;
+        put_rectangle(quads, left + (4.0f + static_cast<float>(column)) * cell - 0.5f, top + static_cast<float>(row) * cell - 0.5f, cell, cell, 0xffb0b0b0u);
+    }
+    digit(views, left + 8.0f * cell);
+    const OtHalDrawState state = {OT_HAL_INVALID_HANDLE, 0u, 0, 0, 0, 0, 0u};
+    g_inner->set_scissor(nullptr);
+    g_inner->draw(&state, OT_HAL_TRIANGLES, quads.data(), static_cast<std::uint32_t>(quads.size()));
+}
+
 // A render target of another shape than the picture on screen (the PlayStation's 512 x 240 columns are shown at 4:3) is resampled, bilinear, to the shape the player sees:
 // as many columns or rows as the target has at the most, so nothing is thrown away. A stretched picture has no shape to keep.
 void correct_shape(std::vector<std::uint8_t>& rgb, std::int32_t& width, std::int32_t& height) {
@@ -506,6 +550,59 @@ bool write_png(const std::string& path, const OtHalImage& image, bool as_shown =
     return standalone_write_png(path, width, height, 3, rows.data());
 }
 
+// A screenshot taken by the key is marked for a moment: a small camera at the top right of the picture (under the frame counter when that is shown), drawn after
+// the picture was copied, so it is never in the file
+std::chrono::steady_clock::time_point g_shot_mark_until{};
+
+void draw_shot_mark() {
+    if (std::chrono::steady_clock::now() >= g_shot_mark_until) {
+        return;
+    }
+    // an 18 x 13 picture worked out per pixel: a rounded light body with a viewfinder bump, a dark ringed lens with blue glass and a glint, an amber flash light,
+    // and a dark outline round all of it instead of a box
+    constexpr int kW = 20, kH = 15;   // the picture and its outline
+    const auto body = [](int x, int y) {
+        if (x < 1 || x > 18 || y < 1 || y > 13) {
+            return false;
+        }
+        if (y <= 3) {
+            return x >= 5 && x <= 10 && !(y == 1 && (x == 5 || x == 10));   // the bump
+        }
+        return !((x == 1 || x == 18) && (y == 4 || y == 13));                // the body, its corners cut
+    };
+    const float cell = 1.5f;
+    const float width = static_cast<float>(kW) * cell;
+    const float left = static_cast<float>(g_picture_width) - width - 5.0f;
+    const float top = g_show_fps ? 4.0f + 8.0f * 2.0f : 4.0f;
+    std::vector<OtHalVertex> quads;
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            std::uint32_t colour = 0;
+            if (body(x, y)) {
+                const float dx = static_cast<float>(x) - 9.5f, dy = static_cast<float>(y) - 8.5f;
+                const float r2 = dx * dx + dy * dy;
+                if (r2 <= 4.5f) {
+                    colour = (x == 8 && y == 7) ? 0xffd8ecffu : 0xff3c6e9cu;   // the glass, the glint
+                } else if (r2 <= 13.0f) {
+                    colour = 0xff26262au;                                       // the lens ring
+                } else if (y == 5 && (x == 15 || x == 16)) {
+                    colour = 0xffffb020u;                                       // the flash
+                } else {
+                    colour = y <= 4 ? 0xfff4f4f4u : 0xffdcdce0u;                // the body, lit from above
+                }
+            } else if (body(x - 1, y) || body(x + 1, y) || body(x, y - 1) || body(x, y + 1)) {
+                colour = 0xff101014u;                                           // the outline
+            }
+            if (colour != 0) {
+                put_rectangle(quads, left + static_cast<float>(x) * cell, top + static_cast<float>(y) * cell, cell, cell, colour);
+            }
+        }
+    }
+    const OtHalDrawState state = {OT_HAL_INVALID_HANDLE, 0u, 0, 0, 0, 0, 0u};
+    g_inner->set_scissor(nullptr);
+    g_inner->draw(&state, OT_HAL_TRIANGLES, quads.data(), static_cast<std::uint32_t>(quads.size()));
+}
+
 // F8 (retail's F9, D3D_SaveScreenshot 0x004d0d00, is not reproduced), on the press: the frame as it was drawn, THPS2_<date>_<time>[_n].png. With the CRT scaling, the
 // curved screen or the dither on it is the frame as the window shows it, at the window's resolution (the present's own pass over it); otherwise the render target's picture
 void screenshot_key() {
@@ -548,6 +645,9 @@ void screenshot_key() {
             return;
         }
         CloseHandle(taken);
+        if (by_key) {
+            g_shot_mark_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);   // the mark in the corner (draw_shot_mark); not on a test's shot
+        }
         ++g_shots_writing;
         std::thread([path, copy, pixels, as_shown] {
             const bool saved = write_png(path, copy, as_shown);
@@ -602,6 +702,9 @@ void OT_HAL_CALL rec_present() {
     if (g_inner == nullptr) {
         return;
     }
+    if (g_hold_present != nullptr && g_hold_present() != 0) {
+        return;   // the window keeps the frame it shows (the faded level), not the shell's main menu
+    }
     if (!g_screenshots.empty()) {
         ++g_presents;
         screenshot_key();   // before the counter is drawn: the picture is the game's
@@ -611,6 +714,12 @@ void OT_HAL_CALL rec_present() {
     }
     if (g_show_fps) {
         draw_fps();
+    }
+    if (g_camera_shown != nullptr) {
+        draw_camera(g_camera_shown());
+    }
+    if (!g_screenshots.empty()) {
+        draw_shot_mark();
     }
     g_inner->present();
 }
@@ -764,6 +873,10 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     g_draw_counters = reinterpret_cast<decltype(g_draw_counters)>(GetProcAddress(kits, "ot_standalone_draw_counters"));
     g_surface = reinterpret_cast<decltype(g_surface)>(GetProcAddress(kits, "ot_standalone_surface"));
     g_take_shot_hotkey = reinterpret_cast<decltype(g_take_shot_hotkey)>(GetProcAddress(kits, "ot_standalone_take_screenshot_hotkey"));
+    g_hold_present = reinterpret_cast<decltype(g_hold_present)>(GetProcAddress(kits, "ot_standalone_hold_present"));
+    if (const char* debug = std::getenv("OPENTONY_DEBUG"); debug != nullptr && *debug != '\0' && std::strcmp(debug, "0") != 0) {   // the launcher's Debug mode
+        g_camera_shown = reinterpret_cast<decltype(g_camera_shown)>(GetProcAddress(kits, "ot_standalone_camera_shown"));
+    }
     if (set_video == nullptr || set_output == nullptr || g_draw_stream == nullptr) {
         std::fprintf(stderr, "video: the standalone DLL has no ot_standalone_set_video_hal / set_draw_output / draw_stream\n");
         return false;
@@ -932,6 +1045,33 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
         if (const char* occlusion = std::getenv("OT_AMBIENT_OCCLUSION")) {
             options.ambient_occlusion = std::strcmp(occlusion, "high") == 0 ? 2 : std::strcmp(occlusion, "low") == 0 ? 1 : 0;
         }
+        if (const char* world_debug = std::getenv("OT_WORLD_DEBUG")) {
+            options.world_debug = std::strcmp(world_debug, "distance") == 0 ? 1 : 0;
+        }
+        if (const char* haze = std::getenv("OT_HAZE")) {
+            const int strength = std::atoi(haze);
+            options.haze = strength < 0 ? 0 : strength > 100 ? 100 : strength;
+        }
+        if (const char* grain = std::getenv("OT_FILM_GRAIN")) {
+            const int strength = std::atoi(grain);
+            options.film_grain = strength < 0 ? 0 : strength > 100 ? 100 : strength;
+        }
+        if (const char* vignette = std::getenv("OT_VIGNETTE")) {
+            const int strength = std::atoi(vignette);
+            options.vignette = strength < 0 ? 0 : strength > 100 ? 100 : strength;
+        }
+        if (const char* glow = std::getenv("OT_GLOW")) {
+            const int strength = std::atoi(glow);
+            options.glow = strength < 0 ? 0 : strength > 100 ? 100 : strength;
+        }
+        if (const char* shafts = std::getenv("OT_SUN_SHAFTS")) {
+            const int strength = std::atoi(shafts);
+            options.sun_shafts = strength < 0 ? 0 : strength > 100 ? 100 : strength;
+        }
+        // E9: the ground mist's soft edges where it meets the ground (mist= in the atmosphere, from the launcher's Ground mist box)
+        if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && std::strstr(atmosphere, "mist=") != nullptr) {
+            options.soft_particles = 1;
+        }
         if (const char* hud = std::getenv("OT_HUD_FILTER")) {
             options.sharp_2d = std::strcmp(hud, "sharp") == 0 ? 1 : 0;
         }
@@ -989,6 +1129,12 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
         if (audio == nullptr || std::strcmp(audio, "off") != 0) {
             if (audio != nullptr && std::strcmp(audio, "dummy") == 0) {
                 OT_SDL(SDL_SetHint)(SDL_HINT_AUDIO_DRIVER, "dummy");   // Wine does not pass SDL_AUDIO_DRIVER on to a Windows process
+            } else if (audio != nullptr && std::strcmp(audio, "disk") == 0) {
+                // tests: the mixed output (raw float32 stereo at the device's rate) written to OT_AUDIO_FILE
+                OT_SDL(SDL_SetHint)(SDL_HINT_AUDIO_DRIVER, "disk");
+                if (const char* file = std::getenv("OT_AUDIO_FILE"); file != nullptr && *file != '\0') {
+                    OT_SDL(SDL_SetHint)(SDL_HINT_AUDIO_DISK_OUTPUT_FILE, file);
+                }
             }
             if (ot_hal_sdl_audio.init()) {
                 set_audio(&ot_hal_sdl_audio);
@@ -1007,6 +1153,7 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     }
     // the game is told the display it has before it boots: its screen words, the width its 2D layer keeps its shape for, the pointer's mapping
     g_picture_width = mode.width;
+    g_picture_height = mode.height;
     g_picture_stretch = aspect.stretch;
     if (const auto set_display = reinterpret_cast<void(__cdecl*)(std::int32_t, std::int32_t, std::int32_t, std::int32_t)>(GetProcAddress(kits, "ot_standalone_set_display"))) {
         if (mode.width != 640 || aspect.stretch) {   // the 2D layer (HUD, menus) always keeps its 4:3 shape (a stretched one, the old OT_HUD=stretch, crashed the game)
@@ -1044,15 +1191,30 @@ extern "C" __declspec(dllexport) bool __cdecl standalone_video_start(HMODULE kit
     // OT_VIDEO_NORECORD=1 (with OT_VIDEO_DIR, which a headless run needs to start the SDL video): no frame stream is kept, as in the player's run (perf/run.py times the game with it)
     const bool record = directory != nullptr && std::getenv("OT_VIDEO_NORECORD") == nullptr;
     set_output(record ? 1 : 0, record ? &on_present : nullptr, nullptr);
+    // OT_HAZE (the Graphical Enhancements, enhancedgraphics.md): the draw path hands the GL backend the look of each view; without it the backend is never asked
+    const auto positive = [](const char* name) { const char* text = std::getenv(name); return text != nullptr && std::atoi(text) > 0; };
+    if ((positive("OT_HAZE") || positive("OT_FILM_GRAIN") || positive("OT_VIGNETTE") || positive("OT_GLOW") || positive("OT_SUN_SHAFTS")) && g_inner != nullptr) {
+        if (const auto set_look = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalLook*))>(GetProcAddress(kits, "ot_standalone_set_look_sink"))) {
+            set_look(&ot_hal_sdl_video_gl_look);
+        }
+    }
     // OT_ATMOSPHERE: the draw path hands the GL backend the grade of each level scene (weather.md); without the option the backend is never asked for it
-    if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); atmosphere != nullptr && *atmosphere != '\0' && g_inner != nullptr) {
+    // Arcade (OT_ARCADE=1) has an atmosphere even with none given: its home's sky is clear at the PC clock's hour (standalone_options.cpp arcade_each_poll)
+    const char* arcade = std::getenv("OT_ARCADE");
+    const char* split = std::getenv("OT_SPLIT_SCREEN");
+    const bool arcade_sky = arcade != nullptr && *arcade != '\0' && std::strcmp(arcade, "0") != 0 && (split == nullptr || *split == '\0');
+    if (const char* atmosphere = std::getenv("OT_ATMOSPHERE"); ((atmosphere != nullptr && *atmosphere != '\0') || arcade_sky) && g_inner != nullptr) {
         if (const auto set_sink = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalAtmosphere*))>(GetProcAddress(kits, "ot_standalone_set_atmosphere_sink"))) {
             set_sink(&ot_hal_sdl_video_gl_atmosphere);
         }
         if (const auto set_cover = reinterpret_cast<void(__cdecl*)(void(__cdecl*)(const OtHalCover*))>(GetProcAddress(kits, "ot_standalone_set_cover_sink"))) {
             set_cover(&ot_hal_sdl_video_gl_cover);   // W6: the level's cover map, for the wet ground and the settled snow
         }
-        // W4: the lit textures. OT_LIT_TEXTURES names the player's overrides file (`+<key>` / `-<key>` lines); the list itself is built into the backend
+    }
+    // W4: the lit textures, with an atmosphere or the glow (E4: a lit texture's bright texels glow)
+    const char* lit_atmosphere = std::getenv("OT_ATMOSPHERE");
+    if (((lit_atmosphere != nullptr && *lit_atmosphere != '\0') || arcade_sky || positive("OT_GLOW")) && g_inner != nullptr) {
+        // OT_LIT_TEXTURES names the player's overrides file (`+<key>` / `-<key>` lines); the list itself is built into the backend
         std::string lit_text;
 #ifdef _WIN32
         wchar_t lit_path[1024] = {};

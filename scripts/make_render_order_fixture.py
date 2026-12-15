@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a retail ordering-table trace (Phase 4.6 probe build/p46/order_trace.py) into the compact
+"""Turn a retail ordering-table trace (Phase 4.6 probe order_trace.py (lost; scripts/play/capture/*_trace.py are the pattern)) into the compact
 text fixture consumed by src/trg/render_order_retail_trace_test.cpp.
 
 Fixture layout, one frame per block, in retail order:
@@ -23,7 +23,7 @@ from pathlib import Path
 def main(trace_path, out_path):
     lines = ["# retail ordering table trace (Phase 4.6); see scripts/make_render_order_fixture.py"]
     frames = 0
-    for line in open(trace_path):
+    for line in Path(trace_path).read_text().splitlines(keepends=True):
         row = json.loads(line)
         if row["t"] != "draw":
             continue

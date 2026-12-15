@@ -161,7 +161,7 @@ std::shared_ptr<UpdateInstall> UpdateInstall::start(const std::string& repositor
             fs::remove(zip, remove_ec);
             fs::remove(checksum_file, remove_ec);
             fs::remove_all(folder / "unpack", remove_ec);
-            install->finish(State::Failed, cancelled ? "Cancelled." : why);
+            install->finish(State::Failed, cancelled ? "Canceled." : why);
         };
         // curl needs --location: a release asset is served from another host. --proto-redir keeps every hop on https
         const std::vector<std::string> common = {"--location", "--fail", "--silent", "--show-error", "--ssl-no-revoke", "--proto", "=https", "--proto-redir", "=https",
@@ -196,9 +196,10 @@ std::shared_ptr<UpdateInstall> UpdateInstall::start(const std::string& repositor
             std::string run_error;
             const long code = run_isolated(curl, arguments, folder, {}, folder / "curl.txt",
                                            [&install, &zip] {
-                                               std::error_code size_ec;
-                                               const std::uintmax_t size = fs::file_size(zip, size_ec);
-                                               install->done_ = size_ec ? 0 : size;
+                                               // the size through an open handle: Windows' directory entry (fs::file_size) stays at 0 while curl holds the file open
+                                               std::ifstream growing(zip, std::ios::binary | std::ios::ate);
+                                               const std::streamoff size = growing ? static_cast<std::streamoff>(growing.tellg()) : 0;
+                                               install->done_ = size > 0 ? static_cast<std::uint64_t>(size) : 0;
                                                return !install->cancel_;
                                            },
                                            run_error);
@@ -224,7 +225,7 @@ std::shared_ptr<UpdateInstall> UpdateInstall::start(const std::string& repositor
         }
         install->done_ = size;
         if (install->cancel_) {
-            fail("Cancelled.");
+            fail("Canceled.");
             return;
         }
         if (sha256_file(zip) != expected) {

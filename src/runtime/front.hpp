@@ -51,6 +51,22 @@ constexpr std::uint32_t kMenuRestart = 0x00561c44;
 // Host side, not retail's: the quick start's level list (host_options.hpp quick_levels), a status number retail never uses. Its menu is held in kMenuRestart, the pause
 // menu's skip-to-restart list, which cannot be open at the same time (that list lives in status 2 and is deleted on leaving it)
 constexpr std::uint32_t kStatusQuickLevels = 0x40;
+// Arcade Mode's main menu (host_options.hpp arcade), held in kMenuRestart as the quick level list is: the level runs under it (0x00561c04 stays 0), its pad swallowed
+constexpr std::uint32_t kStatusArcade = 0x41;
+// Arcade Mode's level list for a mode (RANDOM, the levels; a TO BEAT line under it), in kMenuRestart too
+constexpr std::uint32_t kStatusArcadeLevels = 0x42;
+// Arcade Mode's Settings (A4): skater, style, time of day, weather; in kMenuRestart too
+constexpr std::uint32_t kStatusArcadeSettings = 0x43;
+// Arcade Mode's results screen and free skate card (A6): the host's lines (host_options.hpp arcade_results_lines) over the frozen level, the initials entry
+constexpr std::uint32_t kStatusArcadeResults = 0x44;
+// Arcade's High Scores (A8): the four modes (a CMenu in kMenuRestart), then a mode's board for a level (the host's lines; left and right through the levels)
+constexpr std::uint32_t kStatusArcadeBoards = 0x45;
+constexpr std::uint32_t kStatusArcadeBoard = 0x46;
+// Arcade's VIEW GOALS (2026-12-13): the pause menu's line in a career run or speed run; the level's goals over the frozen level, the ones got greyed, Back to the pause
+constexpr std::uint32_t kStatusArcadeGoals = 0x47;
+constexpr std::uint32_t kArcadeViewGoalsText = 0x7ff0ff00;   // "VIEW GOALS" (scratch, front_update_late.cpp arcade_write_lines; ARCADE MENU's old slot)
+constexpr std::uint32_t kArcadeSettingsLine = 5;   // SETTINGS on Arcade's main menu (front_update_late.cpp kArcadeSettings)
+[[nodiscard]] constexpr bool arcade_status(std::uint32_t status) { return status == kStatusArcade || status == kStatusArcadeLevels || status == kStatusArcadeSettings || status == kStatusArcadeBoards || status == kStatusArcadeBoard; }
 
 }  // namespace front
 
@@ -179,6 +195,30 @@ private:
     void find_line(std::uint32_t variable, std::uint32_t cell) { set_menu_line(guest::read_scalar<std::uint32_t>(m_, variable), str(cell)); }
     std::uint32_t make_menu(std::uint32_t variable, std::uint32_t scale_a);
     void update_late(const Buttons& buttons, bool& leave, std::uint32_t& sound);
+    // Arcade Mode (host_options.hpp arcade; front_update_late.cpp): its main menu put up over the level in play, and its frame
+    void arcade_menu_open(std::uint32_t line = 0, bool modes_only = false);   // modes_only: CHANGE LEVEL's list of the modes (A10)
+    void arcade_menu_update(const Buttons& buttons);
+    void arcade_levels_open(int mode, int cursor = -1);   // cursor: the list line (a scroll), -1 the mode's last level
+    void arcade_levels_update(const Buttons& buttons, bool& leave);
+    void arcade_to_beat_display();
+    void arcade_settings_open(std::uint32_t line);
+    void arcade_settings_update(const Buttons& buttons);
+    bool arcade_line_chosen(std::uint32_t menu);
+    void arcade_line_go(std::uint32_t name);
+    void arcade_results_enter(std::uint32_t back, std::uint32_t line);
+    void arcade_results_update(const Buttons& buttons);
+    void arcade_results_display();
+    void arcade_write_lines();
+    void arcade_boards_open(std::uint32_t line);
+    void arcade_boards_update(const Buttons& buttons);
+    void arcade_board_open(int mode);
+    void arcade_board_update(const Buttons& buttons);
+    void arcade_board_display();
+    void arcade_goals_update(const Buttons& buttons);
+    void arcade_goals_display();
+    // The mouse on a CMenu (host_options.hpp menu_mouse): a moved pointer over a line makes it current, a left click on a line chooses it (accept), a right click is Back,
+    // the wheel moves the cursor. Shared by Arcade's menus; nothing without the host's pointer
+    void menu_mouse(std::uint32_t menu, Buttons& buttons);
     void update_screens(const Buttons& buttons, bool& leave, std::uint32_t status);
     // Input_UpdateActionStates: the probe's stub releases the four held buttons the waits poll (scripted values, written in order; live, the update wrote them itself)
     void input_update_action_states() {

@@ -217,10 +217,10 @@ bool apply_script(OtHalInputState& state) {
 // OT_HOTKEY_<NAME>=<key>,<mods>,<pad>,<hold>: the key is a DirectInput code (0 none), mods a mask (1 Ctrl, 2 Alt, 4 Shift) that must also be down, pad a mask of
 // OtHalGamepadButton bits (bit 15 the left trigger, bit 16 the right; every one must be held, 0 none), hold the milliseconds the key or the pad buttons must stay down
 // (0 = on the press). Either the key or the pad fires it. An empty value is unbound; a name that is not set keeps its default (the screenshot's F8, the hour's [ and ],
-// the weather's \, the others none). The host acts only here, between polls: nothing reads a word the game is using. The hour's two (weather.md W2) act only with
+// the weather's \, the next track's N, the others none). The host acts only here, between polls: nothing reads a word the game is using. The hour's two (weather.md W2) act only with
 // OT_ATMOSPHERE and repeat while held (every 0.2 s after the first); the weather's (W10 follow-up) steps Default, Overcast, Rainy, Snowy and round, once a press.
-enum Hotkey { kHotScreenshot, kHotRetry, kHotQuit, kHotFullscreen, kHotHourBack, kHotHourForward, kHotWeather, kHotCount };
-constexpr const char* kHotkeyNames[kHotCount] = {"SCREENSHOT", "RETRY", "QUIT", "FULLSCREEN", "HOUR_BACK", "HOUR_FORWARD", "WEATHER"};
+enum Hotkey { kHotScreenshot, kHotRetry, kHotQuit, kHotFullscreen, kHotHourBack, kHotHourForward, kHotWeather, kHotNextTrack, kHotCount };
+constexpr const char* kHotkeyNames[kHotCount] = {"SCREENSHOT", "RETRY", "QUIT", "FULLSCREEN", "HOUR_BACK", "HOUR_FORWARD", "WEATHER", "NEXT_TRACK"};
 constexpr ULONGLONG kHourRepeatMs = 200;
 constexpr std::uint32_t kPadLeftTrigger = 1u << 15;
 constexpr std::uint32_t kPadRightTrigger = 1u << 16;
@@ -245,6 +245,7 @@ void load_hotkeys() {
     g_hotkeys[kHotHourBack].key = 0x1a;     // [
     g_hotkeys[kHotHourForward].key = 0x1b;  // ]
     g_hotkeys[kHotWeather].key = 0x35;      // /
+    g_hotkeys[kHotNextTrack].key = 0x31;    // N
     for (int id = 0; id < kHotCount; ++id) {
         const char* text = std::getenv((std::string("OT_HOTKEY_") + kHotkeyNames[id]).c_str());
         if (text == nullptr) {
@@ -333,6 +334,12 @@ void run_hotkey(int id) {
         }
         break;
     }
+    case kHotNextTrack:
+        opentony::runtime::host_options().next_track = true;   // answered by the front end in a level (FrontScreens::update)
+        music_skip_pressed();   // its song's name comes up at once
+        std::printf("hotkey: next track\n");
+        std::fflush(stdout);
+        break;
     default:
         break;
     }
@@ -476,8 +483,11 @@ void window_to_display(std::int32_t x, std::int32_t y) {
 // The game's own pointer is drawn only while the mouse is the device in use: a pad button pressed, or a stick or trigger pushed past the dead zone, hides it
 // (host_options().pointer_hidden, NetGame::mouse_draw_cursor); the mouse moving or one of its buttons going down shows it again. Only a change counts, so a pad that rests
 // with a button or a drifting stick held does not keep the pointer away from the mouse. A scripted run has no pad: the pointer is retail's.
+// Until the mouse is first touched, a pad connecting (SDL reports it a few polls in) counts as used: a run the launcher started from a pad opens with no pointer.
 void pointer_follows_device(const OtHalInputState& state) {
     constexpr std::int32_t kPushed = 16000;   // half a stick's or a trigger's travel
+    static bool mouse_touched = false;
+    static bool pad_connected[OT_HAL_MAX_GAMEPADS] = {};
     bool pad_used = false;
     for (std::uint32_t i = 0; i < OT_HAL_MAX_GAMEPADS; ++i) {
         const OtHalGamepadState& pad = state.pads[i];
@@ -495,12 +505,17 @@ void pointer_follows_device(const OtHalInputState& state) {
             pad_used = true;
         }
         g_pad_held[i] = held;
+        if (!mouse_touched && pad.connected != 0 && !pad_connected[i]) {
+            pad_used = true;
+        }
+        pad_connected[i] = pad.connected != 0;
     }
     const std::uint32_t pressed = state.mouse.buttons & ~g_mouse_buttons_held;
     g_mouse_buttons_held = state.mouse.buttons;
     const bool mouse_used = state.mouse.dx != 0 || state.mouse.dy != 0 || pressed != 0;
     bool& hidden = opentony::runtime::host_options().pointer_hidden;
     if (mouse_used) {
+        mouse_touched = true;
         hidden = false;
     } else if (pad_used) {
         hidden = true;
@@ -535,8 +550,13 @@ void poll_devices() {
     const int p1_pad = split_p1_pad();
     static const OtHalGamepadState kNoPad{};
     const OtHalGamepadState& pad_one = p1_pad >= 0 && static_cast<std::uint32_t>(p1_pad) < OT_HAL_MAX_GAMEPADS ? state.pads[p1_pad] : kNoPad;
-    // the free look's stick (standalone_freelook.cpp); nothing unless OT_FREELOOK, and not in a Split Screen (one camera: player one's)
-    freelook_each_poll(pad_one.connected != 0 && !split_options().active, pad_one.axes);
+    // the free look's sticks (standalone_freelook.cpp); nothing unless OT_FREELOOK. Each camera's player has their own controller's stick (split_rumble_pad: in Horse
+    // the one camera is the player's whose turn it is)
+    for (std::uint32_t player = 0; player < 2; ++player) {
+        const int pad = split_rumble_pad(player);
+        const OtHalGamepadState& look_pad = pad >= 0 && static_cast<std::uint32_t>(pad) < OT_HAL_MAX_GAMEPADS ? state.pads[pad] : kNoPad;
+        freelook_each_poll(static_cast<int>(player), look_pad.connected != 0, look_pad.axes);
+    }
 
     // the keyboard: DirectInput only updates the key bytes while the window has the focus
     if (state.focused) {
@@ -562,6 +582,34 @@ void poll_devices() {
         }
     }
     pointer_follows_device(state);
+    if (opentony::runtime::host_options().arcade) {
+        // Arcade's menus take the pointer on their 512 x 240 layer (FrontScreens::menu_mouse): where it is, and the presses since the front end last read them
+        auto& mouse = opentony::runtime::host_options().menu_mouse;
+        const Display& d = display();
+        static std::uint32_t arcade_buttons = 0;
+        const std::uint32_t pressed = state.mouse.buttons & ~arcade_buttons;
+        arcade_buttons = state.mouse.buttons;
+        mouse.seen = g_mouse_seen && !opentony::runtime::host_options().pointer_hidden;
+        const std::int32_t x = g_mouse_x * 512 / (std::max)(d.width, 1);
+        const std::int32_t y = g_mouse_y * 240 / (std::max)(d.height, 1);
+        mouse.moved = mouse.moved || x != mouse.x || y != mouse.y;
+        mouse.x = x;
+        mouse.y = y;
+        static bool escape_held = false;
+        const bool escape = arena::host<std::uint8_t>(kKeyboard + 4)[1] != 0;   // Esc in the game's key bytes (the device's, and a scenario's keys)
+        // presses count only while one of Arcade's menus is up (its own, the pause and end-of-run menus): the Esc that paused is not the pause menu's Back
+        const std::uint32_t status = *arena::host<std::uint32_t>(0x00561bfc);
+        if (status == 1 || status == 0xe || status == 0x41 || status == 0x42 || status == 0x43 || status == 0x44 || status == 0x45 || status == 0x46 || status == 0x47) {
+            mouse.click = mouse.click || (pressed & OT_MOUSE_LEFT) != 0;
+            mouse.back = mouse.back || (pressed & OT_MOUSE_RIGHT) != 0 || (escape && !escape_held);
+            mouse.wheel += state.mouse.wheel;
+        } else {
+            mouse.click = false;
+            mouse.back = false;
+            mouse.wheel = 0;
+        }
+        escape_held = escape;
+    }
     const bool left = (state.mouse.buttons & OT_MOUSE_LEFT) != 0;
     if (left != g_left_down) {
         g_left_down = left;

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import cxx_cache
 import pytest
 import yaml
 
@@ -19,7 +20,7 @@ def _compile(tmp_path, name, sources):
     if compiler is None:
         pytest.skip("g++ is not installed")
     binary = tmp_path / name
-    build = subprocess.run(
+    build = cxx_cache.run(
         [compiler, "-std=c++20", "-O1", "-I", str(ROOT / "src/runtime"),
          *[str(ROOT / source) for source in sources], "-o", str(binary)],
         cwd=ROOT, capture_output=True, text=True, check=False,
@@ -140,9 +141,16 @@ def _change_return(line):
     return line
 
 
+def _carries(part, key):
+    # a return value is short (ret=1): any but ret=- (none); a write or a call list holds an address first
+    if key == "ret=":
+        return part.startswith(key) and part != "ret=-"
+    return part.startswith(key) and len(part) > len(key) + 7
+
+
 def _first_fixture_with(function, key):
     for fixture, line in _cases(function):
-        if any(part.startswith(key) and len(part) > len(key) + 7 for part in line.split(" ")):
+        if any(_carries(part, key) for part in line.split(" ")):
             return fixture
     pytest.skip(f"no case of {function} with {key}")
 

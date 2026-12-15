@@ -107,8 +107,9 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_options(opentony_physics_state_machine_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_physics_state_machine_test COMMAND opentony_physics_state_machine_test)
 
-    # The THPSource2 launcher's portable core (docs/LAUNCHER.md): settings, the game's binding rules, disc images, the import.
-    # OPENTONY_THAWK2_EXE / OPENTONY_DISC_IMAGE in the environment add the checks on the player's own THawk2.exe and disc image.
+    # The THPSource2 launcher's portable core (docs/LAUNCHER.md): settings, the game's binding rules, disc images, installers, zips, the import.
+    # OPENTONY_THAWK2_EXE / OPENTONY_DISC_IMAGE / OPENTONY_INNO_SETUP / OPENTONY_THAWK2_VARIANTS in the environment add the checks on the player's own
+    # THawk2.exe, disc image, a repack's installer and other builds of THawk2.exe.
     add_executable(opentony_launcher_core_test
         src/launcher/thpsource2/core/launcher_core_test.cpp
         src/launcher/thpsource2/core/ini.cpp
@@ -116,13 +117,17 @@ if(OPENTONY_BUILD_TESTS)
         src/launcher/thpsource2/core/bindings.cpp
         src/launcher/thpsource2/core/iso9660.cpp
         src/launcher/thpsource2/core/game_files.cpp
+        src/launcher/thpsource2/core/inno_setup.cpp
+        src/launcher/thpsource2/core/zip_archive.cpp
+        src/launcher/thpsource2/core/lzma.cpp
+        src/launcher/thpsource2/core/digest.cpp
         src/launcher/thpsource2/core/trick_sets.cpp
         src/launcher/thpsource2/core/update_check.cpp
         src/runtime/trick_database.cpp
         src/runtime/trick_combo_tables.cpp
     )
     target_include_directories(opentony_launcher_core_test PRIVATE src src/launcher/thpsource2/core)
-    target_link_libraries(opentony_launcher_core_test PRIVATE opentony_hal)
+    target_link_libraries(opentony_launcher_core_test PRIVATE opentony_hal ZLIB::ZLIB)
     target_compile_features(opentony_launcher_core_test PRIVATE cxx_std_20)
     target_compile_options(opentony_launcher_core_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_launcher_core_test COMMAND opentony_launcher_core_test ${CMAKE_SOURCE_DIR}/build/assets/all-pkr/files/data/TRICKS.BIN)
@@ -133,6 +138,10 @@ if(OPENTONY_BUILD_TESTS)
         src/launcher/thpsource2/core/upscale.cpp
         src/launcher/thpsource2/core/upscale_setup.cpp
         src/launcher/thpsource2/core/game_files.cpp
+        src/launcher/thpsource2/core/inno_setup.cpp
+        src/launcher/thpsource2/core/zip_archive.cpp
+        src/launcher/thpsource2/core/lzma.cpp
+        src/launcher/thpsource2/core/digest.cpp
         src/launcher/thpsource2/core/iso9660.cpp
         src/launcher/thpsource2/core/ini.cpp
         src/launcher/thpsource2/core/png.cpp
@@ -173,6 +182,35 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_features(opentony_free_look_test PRIVATE cxx_std_20)
     target_compile_options(opentony_free_look_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_free_look_test COMMAND opentony_free_look_test)
+    add_executable(opentony_level_set_test src/runtime/level_set_test.cpp src/runtime/level_set.cpp src/runtime/thps1_data.cpp)
+    target_compile_features(opentony_level_set_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_level_set_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_level_set_test COMMAND opentony_level_set_test)
+    add_executable(opentony_camera_choice_test src/runtime/camera_choice_test.cpp)
+    target_compile_features(opentony_camera_choice_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_camera_choice_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_camera_choice_test COMMAND opentony_camera_choice_test)
+    add_executable(opentony_arcade_lists_test src/runtime/arcade_lists_test.cpp)
+    target_compile_features(opentony_arcade_lists_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_arcade_lists_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_arcade_lists_test COMMAND opentony_arcade_lists_test)
+    add_executable(opentony_arcade_settings_test src/hooks/kits/arcade_settings_test.cpp src/launcher/thpsource2/core/ini.cpp src/launcher/thpsource2/core/settings.cpp)
+    target_compile_features(opentony_arcade_settings_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_arcade_settings_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_arcade_settings_test COMMAND opentony_arcade_settings_test)
+    add_executable(opentony_arcade_results_test src/hooks/kits/arcade_results_test.cpp)
+    target_compile_features(opentony_arcade_results_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_arcade_results_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_arcade_results_test COMMAND opentony_arcade_results_test)
+    add_executable(opentony_arcade_career_test src/hooks/kits/arcade_career_test.cpp)
+    target_compile_features(opentony_arcade_career_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_arcade_career_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_arcade_career_test COMMAND opentony_arcade_career_test)
+
+    add_executable(opentony_custom_pieces_test src/runtime/custom_pieces_test.cpp src/runtime/custom_pieces.cpp)
+    target_compile_features(opentony_custom_pieces_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_custom_pieces_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_custom_pieces_test COMMAND opentony_custom_pieces_test)
 
     add_executable(opentony_host_options_test src/runtime/host_options_test.cpp)
     target_compile_features(opentony_host_options_test PRIVATE cxx_std_20)
@@ -581,13 +619,13 @@ if(OPENTONY_BUILD_TESTS)
     target_compile_options(opentony_weather_test PRIVATE -Wall -Wextra -Wpedantic)
     ot_add_test(NAME opentony_weather_test COMMAND opentony_weather_test)
 
-    add_executable(opentony_weather_sound_test
-        src/runtime/weather_sound_test.cpp
+    add_executable(opentony_particles_test
+        src/runtime/particles_test.cpp
     )
-    target_link_libraries(opentony_weather_sound_test PRIVATE opentony_runtime)
-    target_compile_features(opentony_weather_sound_test PRIVATE cxx_std_20)
-    target_compile_options(opentony_weather_sound_test PRIVATE -Wall -Wextra -Wpedantic)
-    ot_add_test(NAME opentony_weather_sound_test COMMAND opentony_weather_sound_test)
+    target_link_libraries(opentony_particles_test PRIVATE opentony_runtime)
+    target_compile_features(opentony_particles_test PRIVATE cxx_std_20)
+    target_compile_options(opentony_particles_test PRIVATE -Wall -Wextra -Wpedantic)
+    ot_add_test(NAME opentony_particles_test COMMAND opentony_particles_test)
 
     add_executable(opentony_render_model_kit_trace_test
         src/runtime/render_model_kit_trace_test.cpp

@@ -1,4 +1,5 @@
 #include "auto_views.hpp"
+#include "level_set.hpp"
 #include "career.hpp"
 
 #include <cstdio>
@@ -165,7 +166,10 @@ void Career::check_clear() {
             return;
         }
         if (!got_goal_type(kGoalTypeAll)) {
-            if (num_level_goals() == 9) {
+            // not retail: a THPS1 row of the set (runtime/thps1_data.cpp) has five goals before its "100% Goals" row (THPS2's nine); PARTYMOD doubles the
+            // count instead (docs/THPS1_LEVELS.md). Retail's rule while the set is THPS2's
+            const int all_but_one = level_set::thps1() && current_level() >= 0 && current_level() < level_set::kThps1Levels ? 5 : 9;
+            if (num_level_goals() == all_but_one) {
                 give_goal_type(kGoalTypeAll);
             }
         }
@@ -319,7 +323,8 @@ void Career::award_trick_gap(std::uint32_t gap) {
 // (Like the rest of the career, it leaves the assertion macro's line and file name words, 0x00568638 and 0x0056881c, alone: the gates mask them.)
 void Career::complete_gap(std::uint32_t gap) {
     const std::int32_t level_now = current_level();
-    if (!(level_now < 10 || level_now == 13) || global_byte(m_, kCustomParkFlag) != 0) {
+    // (the THPS1 set's rows 0..8 count no gap either: PARTYMOD's list has no per-level ranges, and the bits would land on the THPS2 career's rows 0..8)
+    if (level_set::thps1_row(level_now) || global_byte(m_, kCustomParkFlag) != 0) {
         return;
     }
     s_.check(gap_active(gap), kMsgGapNotInLevel);

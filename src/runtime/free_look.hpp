@@ -57,6 +57,8 @@ struct State {
     Look look[kPlayers];
     bool fixed = false;         // OT_FREELOOK_FIXED (a test switch): this look, held, for every player while allowed
     Look fixed_look;
+    bool enabled_before_hold = false;   // the configuration's switch before hold() (Arcade Mode's menu camera), put back by release()
+    bool held = false;          // hold() is on: the game camera lands on its target each frame (camera_smooth.cpp), no swing into the menu's view (2026-12-12)
     bool moved = false;         // some player's look is not at rest: only then do the read sites ask for the camera's player
     bool polled[kPlayers] = {}; // an input poll came since the player's camera last stepped the look: the look steps only then (C5: the ten warm-up updates of a level start have no poll)
     std::int32_t tail[kPlayers] = {};   // C7: what is left of the camera's quick steering after the look came home, in 1/256 of a 30 Hz frame (kTail at the start); Look::step tapers with it
@@ -113,6 +115,31 @@ inline void set_fixed(const Look& look) {
     s.fixed = true;
     s.fixed_look = look;
     s.config.enabled = true;
+}
+
+// Arcade Mode's menu camera (standalone_options.cpp): a fixed look held while its menu is up; release() puts back the player's own look, home at once
+inline void hold(const Look& look) {
+    State& s = state();
+    if (!s.fixed) {
+        s.enabled_before_hold = s.config.enabled;
+    }
+    set_fixed(look);
+    s.held = true;
+}
+
+// the Arcade menu's view is held: the follow camera's slerp takes none of the gap (the view the home opened on stands; the whole gap snapped it behind the skater)
+[[nodiscard]] inline bool snapping() { return state().held; }
+
+inline void release() {
+    State& s = state();
+    s.fixed = false;
+    s.held = false;
+    s.config.enabled = s.enabled_before_hold;
+    for (int player = 0; player < kPlayers; ++player) {
+        s.look[player] = Look{};
+        s.tail[player] = 0;
+    }
+    refresh_moved();
 }
 
 inline void reset() { state() = State{}; }
@@ -267,11 +294,11 @@ struct Situation {
     bool settling = false;       // the camera's first 12 ticks (+0x510 < 0xc: the level start's warm-up and first frames, where smooth_and_validate copies the target into the picture)
 };
 
-// Player one's camera while it follows its skater in one of the follow modes, once settled, outside the end-of-run swing and the replays. (The front end, the skate shop, the
+// A player's camera (one, or either in a Split Screen) while it follows its skater in one of the follow modes, once settled, outside the end-of-run swing and the replays. (The front end, the skate shop, the
 // menu model views and the park editor's edit mode never run CameraKit::update; the editor's Test Play runs the normal camera, so the look works there as in a level. C1.)
 [[nodiscard]] inline bool allowed(const Situation& situation) {
     const bool follow_mode = situation.mode == 1 || situation.mode == 2 || situation.mode == 0x19;
-    return situation.player == 0 && situation.following && follow_mode && !situation.end_swing && !situation.replay && !situation.settling;
+    return situation.player >= 0 && situation.player < kPlayers && situation.following && follow_mode && !situation.end_swing && !situation.replay && !situation.settling;
 }
 
 // Once per camera update, for the camera's player; the look steps only when an input poll came since its last step (one poll per update in play at 30 and at 60 fps; the

@@ -446,7 +446,7 @@ preferred backend, OpenGL 3.3 the fallback.
     duration of its Lock (`ot_ddraw_primary_suppress_refresh`) so it still
     sees Bink's write, not the backend's frame.
   - *Not yet*: the software renderer (permanent, see
-    `docs/Original Decomp Plans [complete].md/PHASE_3_SUMMARY.md` Housekeeping item 5).
+    `plans/Complete/Original Decomp Plans [complete].md/PHASE_3_SUMMARY.md` (plans folder) Housekeeping item 5).
 - **The standalone's draw path** (milestone 7c, `PHASE_5_SUMMARY.md` "7c result").
   A program with no retail image has no hook adapter to walk the ordering
   table, so `src/runtime/draw_kit.*` (`DrawKit`) is the same walk on the
@@ -553,6 +553,16 @@ preferred backend, OpenGL 3.3 the fallback.
   0.78, lit by the graded light and fogged as a texel. `surface` zero (the launcher's 0, any
   other weather, no map yet): the branch is not taken and the picture is W5's.
 
+### The frame after a load (NVIDIA's threaded driver)
+
+When a level's load frame ends, NVIDIA's threaded driver is 50-120 ms behind (hundreds of MB of pack uploads); the first call that waits for it
+pays: a `glGet` (the per-frame one in `wanted_target` and the mip-chain read-backs, removed 11-26), `glGenTextures` (it returns a value), then
+simply a full command queue. The diagnostics' video-memory query at the scene change once paid it inside the present, booked as the next frame's
+"game update". Now: a frame that made 32+ textures (`kLoadCreates`) ends with `glFinish` after its swap, the level's first picture shown; texture
+names come from a pool made ahead (`name_take`, refilled after 60 calm frames); the diagnostics read video memory only in ordinary frames. 66-120 ms
+became 20-41 ms (rig 12-01, New York, School II, Marseille). To find such a wait: `OT_PROFILE` (`profile.py --frames`, `.times`) on the real GPU;
+llvmpipe and Wine have none of it; a stretch with few samples or a 1-fault gap is a wait, not work.
+
 ## Audio (`audio.h`)
 
 **Retail.** Each sound effect is a PCM WAV in its own DirectSound buffer
@@ -578,7 +588,7 @@ the voice's position; SDL resamples (the frequency is the stream's ratio)
 and mixes. With no device it falls back to SDL's `dummy` driver, which still
 consumes in real time. `OPENTONY_AUDIO_DRIVER` picks the driver;
 `OPENTONY_AUDIO_FILE` with `disk` writes the mixed output (float32 stereo)
-to a file, which is how the output is checked headless.
+to a file, which is how the output is checked headless. In the standalone (`opentony_spike.exe`, the video on) it is `OT_AUDIO=disk` with `OT_AUDIO_FILE`; `OT_PACING=realtime` keeps the game in step with the file. On a real device, `OT_AUDIO_TAP=<file>` (sdl_audio.cpp, the postmix callback) writes the final mix as it goes to the device, float32 at the device's channels and rate; on the person's WASAPI device every 10 ms block written is followed by an all-zero one (the file runs twice as long as the run: keep the non-empty block of each pair), a quirk of the tap, not heard.
 
 The mix does not clip. SDL adds a device's streams one at a time and clamps
 the running sum to +-1 after each, so loud voices over the music clipped

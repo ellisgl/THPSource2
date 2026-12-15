@@ -1,4 +1,5 @@
 #include "auto_views.hpp"
+#include "level_set.hpp"
 #include "goals.hpp"
 #include "host_options.hpp"
 #include "seam_addresses_generated.hpp"
@@ -259,10 +260,18 @@ void GoalScreens::loading_start(std::uint32_t mode_flag) {
     const std::int32_t mode_again = global_int(m_, career::kGameMode);
     auto bar = [&](std::int32_t seconds) { loading_begin_progress(seconds, 0xd2, 0xc8, 3); };
     // the launcher's single session or competition (host_options.hpp quick_wait_play): the rules screen's prompts are PLAY alone (mode 2), never Back
-    auto prompts = [&](std::uint32_t retail_mode) { return host_options().quick_wait_play ? 2u : retail_mode; };
+    // Arcade too (2026-12-11): its Back led out to the launcher; Esc there is the mode's level list instead (goals_run)
+    auto prompts = [&](std::uint32_t retail_mode) { return host_options().quick_wait_play || host_options().arcade ? 2u : retail_mode; };
     if (global_byte(m_, 0x00561ca9) != 0) {                                         // the park editor
         loading_show(0x0052e0ec, 0x0052e188, 2);
         bar(0xa);
+        return;
+    }
+    if (host_options().arcade && host_options().arcade_home) {
+        // Arcade's home (the boot, QUIT, a new skater in Settings): the game's own title picture ("Loading..." over the logo), no caption; was free skate's
+        // FREE SKATE (the person, 2026-12-12, ArcadeMode.md A10). A run's load keeps its mode's screen
+        loading_show(0x0052e0a0, 0x0052e08c, prompts(0));                 // "loadingt.bmp"
+        bar(global_byte(m_, 0x005614c4) != 0 ? 0x11 : 0xd);
         return;
     }
     if (global_byte(m_, 0x00561990) != 0 || global_short(m_, 0x0056b8d4) != 0) {
@@ -275,12 +284,12 @@ void GoalScreens::loading_start(std::uint32_t mode_flag) {
     const bool contest = byte_at(m_, career::level(level) + career::kLvContest) != 0;
     if (mode_again == 1 && !contest) {
         if (level == 8) {
-            loading_show(0x0052e0e0, 0x0052e08c, 0);                      // "s2bgd12.bmp"
+            loading_show(0x0052e0e0, 0x0052e08c, prompts(0));                      // "s2bgd12.bmp"
             bar(0xd);
             return;
         }
         if (level == 9) {
-            loading_show(0x0052e0d4, 0x0052e08c, 0);                      // "s2bgd11.bmp"
+            loading_show(0x0052e0d4, 0x0052e08c, prompts(0));                      // "s2bgd11.bmp"
             bar(0xd);
             return;
         }
@@ -288,7 +297,7 @@ void GoalScreens::loading_start(std::uint32_t mode_flag) {
         if (global_word(m_, 0x00561c98) != 0) {
             flag = 2;
         }
-        engine(0x00415b30, {flag & 0xff});                                // Career_LoadingScreen
+        engine(0x00415b30, {prompts(flag) & 0xff});                     // Career_LoadingScreen; Arcade and quick starts: PLAY alone, centred
         bar(0xd);
         return;
     }
@@ -298,11 +307,12 @@ void GoalScreens::loading_start(std::uint32_t mode_flag) {
         return;
     }
     if (contest && mode_again == 1) {
-        if (level == 2) {
+        const std::int32_t first = level_set::thps1() ? 3 : 2;   // the THPS1 set's three contests are rows 3, 6, 8 (PARTYMOD's patch of the first test)
+        if (level == first) {
             loading_show(0x0052e0b0, 0x0052e08c, prompts(mode_flag));              // "s2bgd7.bmp"
-        } else if (level == 5) {
+        } else if (level == first + 3) {
             loading_show(0x0052e0bc, 0x0052e08c, prompts(mode_flag));              // "s2bgd8.bmp"
-        } else if (level == 7) {
+        } else if (level == first + 5) {
             loading_show(0x0052e0c8, 0x0052e08c, prompts(mode_flag));              // "s2bgd9.bmp"
         } else if (host_options().judge_level >= 0) {
             // the quick start's Competition Session on a level that is not one of the three contests (host_options.hpp judge_level): retail shows nothing here and
@@ -477,6 +487,9 @@ void GoalScreens::goals_run() {
                     text = word_at(m_, row + 0x10);
                 }
                 engine(0x0044a070, {font_at(kFontC), 0x82, u(y), text, 0}, m_.cstring(text, 0x100));
+                if (host_options().arcade) {
+                    continue;   // Arcade's career has no cash: no $ column on the goals screen (createobj_screen.cpp has the same skip)
+                }
                 const std::string reward = retail_format(m_.cstring(0x005252c4), {}, {int_at(m_, row + career::kGoalReward)});
                 set_global_word(m_, kFontC + 4, 2);
                 scratch_line(reward);
@@ -539,8 +552,9 @@ void GoalScreens::goals_run() {
             const std::uint32_t arg = (global_byte(m_, kModeFlag) != 2 && global_word(m_, 0x00561c98) == 0) ? 0u : 1u;
             leave = engine_value(0x00452430, {arg}) != 0;
         }
-        if (leave && host_options().quick_wait_play) {
-            // the launcher's single session or competition: PLAY is the screen's only way on (it shows no Back). The back button's latch (FrontScreens::wait_for_button)
+        if (leave && (host_options().arcade || host_options().quick_wait_play)) {
+            // Arcade (2026-12-13: its Back went home and was the cause of issues) and the launcher's single session or competition: PLAY is the screen's only way on
+            // (it shows no Back). The back button's latch (FrontScreens::wait_for_button)
             // is put back too, or the load would read it once the screen is gone and leave for the shell
             leave = false;
             set_global_word(m_, kLoadWaiting, waiting_before);

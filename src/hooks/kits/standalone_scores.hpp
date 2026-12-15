@@ -2,7 +2,11 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <vector>
+
+#include "../../launcher/scores.hpp"
 
 namespace opentony::kitdll {
 
@@ -20,11 +24,17 @@ struct SessionResult {
     std::string medal;          // gold, silver, bronze, none
     bool cash = false;          // a speed run of all ten goals, the 100% one (every cash icon) too: its own board
     bool cheat = false;         // a cheat was on at some poll of it
+    std::vector<opentony::scores::Split> splits;   // a speed run's goals in the order got (ArcadeMode.md A7)
 };
 void scores_session(const SessionResult& result);
+// A speed run ended before its last goal (standalone_challenge.cpp): its goals so far (time_ms: the clock when it ended) and how many the run needs; once per run,
+// for Arcade's results screen at the end menu (standalone_scores.cpp arcade_results_open). False: no speed run, finished, no goal got, or already given
+bool speed_run_unfinished(SessionResult& out, int& goals_total);
 // A visit's biggest combo, when the visit closes with no cheat on (standalone_stats.cpp, the collector's combo sink): a `combo` line, the remembered initials
 void scores_combo(int level, int skater, std::int64_t points, int tricks);
 bool scores_cheat_on();     // a cheat that keeps a run off the board is on now
-bool scores_recording();    // OT_SCORES_FILE is set: finished runs are written (false before the first poll)
+bool scores_recording();
+std::filesystem::path scores_folder();   // OT_SCORES_FILE's folder (Saves\), read wide; empty without the variable
+void scores_set_speed_run(bool on);   // Arcade changed the mode of the next run (standalone_options.cpp): a speed run's times are kept    // OT_SCORES_FILE is set: finished runs are written (false before the first poll)
 
 }  // namespace opentony::kitdll
